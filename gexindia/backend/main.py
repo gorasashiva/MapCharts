@@ -107,6 +107,11 @@ async def candles(symbol: str, interval: int = 1, day: str | None = None):
     return await _guard(engine.candles(symbol, interval))
 
 
+@app.get("/api/dayopen")
+async def dayopen(symbol: str):
+    return await _guard(engine.day_open(symbol))
+
+
 @app.get("/api/settings")
 async def get_settings():
     return engine.public_settings()

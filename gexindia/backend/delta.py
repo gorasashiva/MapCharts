@@ -168,3 +168,9 @@ class DeltaClient:
         out = [{"time": int(r["time"]), "open": r["open"], "high": r["high"], "low": r["low"], "close": r["close"]} for r in rows or []]
         out.sort(key=lambda c: c["time"])
         return out
+
+    async def candle_open(self, base: str, ts: int) -> float | None:
+        """Open price of the first 1-minute candle at or after `ts` (epoch seconds), None if there is none yet."""
+        rows = await self._get("/v2/history/candles", {"resolution": "1m", "symbol": f"{base}USD", "start": ts, "end": ts + 900})
+        rows = sorted(rows or [], key=lambda r: r["time"])
+        return float(rows[0]["open"]) if rows else None

@@ -27,6 +27,7 @@ export default function ChartPage({ board, symbol }) {
   const [legend, setLegend] = useState(null)
   const [info, setInfo] = useState('')
   const [err, setErr] = useState(null)
+  const [dayOpen, setDayOpen] = useState(null)
 
   // create chart once
   useEffect(() => {
@@ -103,6 +104,17 @@ export default function ChartPage({ board, symbol }) {
     series.current.ema21?.applyOptions({ visible: showEma })
   }, [showEma])
 
+  // gold's day open (6 pm New York = 04:30 IST in winter, 03:30 IST in summer); the server works the daylight saving out
+  useEffect(() => {
+    setDayOpen(null)
+    if (board.replay) return undefined
+    let alive = true
+    const load = () => api('dayopen', { symbol }).then((d) => alive && setDayOpen(d)).catch(() => {})
+    load()
+    const id = setInterval(load, 60000)
+    return () => { alive = false; clearInterval(id) }
+  }, [symbol, board.replay])
+
   // level lines
   useEffect(() => {
     const s = series.current.candles
@@ -115,7 +127,8 @@ export default function ChartPage({ board, symbol }) {
     if (lv.call_resistance) add(lv.call_resistance.strike, '#3ddc97', `CR ${usd(lv.call_resistance.gex)}`)
     if (lv.put_support) add(lv.put_support.strike, '#ff5d6c', `PS ${usd(lv.put_support.gex)}`)
     if (lv.hvl) add(lv.hvl, '#ffd166', 'HVL', LineStyle.Dashed)
-  }, [board])
+    if (dayOpen) add(dayOpen.price, '#7cc4ff', `Day open ${dayOpen.ist}`, LineStyle.Dotted)
+  }, [board, dayOpen])
 
   const pickInterval = (v) => { localStorage.setItem('candleInt', v); setIntervalMin(v) }
   const pickDock = (v) => { localStorage.setItem('dock', v); setDock(v) }
@@ -150,6 +163,19 @@ export default function ChartPage({ board, symbol }) {
           </div>
           <button className="btn small" onClick={() => chart.current?.timeScale().fitContent()}>⟲ fit</button>
         </div>
+        {dayOpen && (() => {
+          const diff = board.spot - dayOpen.price
+          const pct = (diff / dayOpen.price) * 100
+          const upDay = diff >= 0
+          return (
+            <div className="dayopen-strip">
+              <div><span className="muted">Day open</span><b>{num(dayOpen.price, 2)}</b></div>
+              <div><span className="muted">Opened</span><b>{dayOpen.ist} IST</b><em>{dayOpen.label}</em></div>
+              <div><span className="muted">Now</span><b>{num(board.spot, 2)}</b></div>
+              <div><span className="muted">Since open</span><b className={upDay ? 'green' : 'red'}>{upDay ? '+' : '−'}{num(Math.abs(diff), 2)} ({upDay ? '+' : '−'}{Math.abs(pct).toFixed(2)}%)</b><em>{upDay ? 'trading above the open' : 'trading below the open'}</em></div>
+            </div>
+          )
+        })()}
         {err && <div className="err-banner" style={{ margin: 12 }}>Candles: {err}</div>}
         <div className="chart-body">
           <div className="chart-area">

@@ -4,7 +4,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from config import IST, load_settings, save_settings
 from delta import DEFAULT_SETTLE_HOUR_UTC, DeltaClient
@@ -145,6 +146,29 @@ class Engine:
                 raise
             self.candle_cache[key] = (time.time(), data)
             return data
+
+    async def day_open(self, symbol: str) -> dict | None:
+        """Gold's trading day opens at 6 pm New York time (04:30 IST in winter, 03:30 IST in summer: the zone database
+        handles daylight saving). Returns the open price of that minute, or None for coins without a day-open rule."""
+        if symbol != "XAUT":
+            return None
+        ny = ZoneInfo("America/New_York")
+        now = datetime.now(ny)
+        start = now.replace(hour=18, minute=0, second=0, microsecond=0)
+        if start > now:
+            start -= timedelta(days=1)
+        ts = int(start.timestamp())
+        key = ("dayopen", symbol, ts)
+        hit = self.candle_cache.get(key)
+        if hit:
+            return hit[1]
+        price = await self.client.candle_open(symbol, ts)
+        if price is None:
+            return None
+        out = {"symbol": symbol, "price": price, "ts": ts, "label": "6 pm New York",
+               "ist": datetime.fromtimestamp(ts, IST).strftime("%H:%M")}
+        self.candle_cache[key] = (time.time(), out)
+        return out
 
     # ---------- enrichment ----------
     def session_day(self, symbol: str, expiry: str, ts: float) -> str:

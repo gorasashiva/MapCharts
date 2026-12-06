@@ -68,6 +68,14 @@ export function Scale({ board, compact = false }) {
   const openShare = open ? open.call_gex / (open.call_gex + open.put_gex) : null
   const moved = openShare == null || basis === 'otm' ? null : (callShare - openShare) * 100
 
+  // the worked calculation is shown only when one side is at least twice the other
+  const calc = v.ratio && v.ratio >= 2 && (
+    <div className="scale-calc">
+      <b>Scale calculation:</b> {v.heavy} {usd(Math.max(c, p))} ÷ {v.heavy === 'Calls' ? 'Puts' : 'Calls'} {usd(Math.min(c, p))} = <b>{v.ratio.toFixed(2)}×</b>.
+      {' '}{v.heavy} outweigh {v.heavy === 'Calls' ? 'puts' : 'calls'} by {v.ratio >= 3 ? 'more than 3×' : '2× or more'}: {v.heavy === 'Calls' ? 'one-sided call positioning, the strongest range-holding pull' : 'one-sided put positioning, the strongest case for a move that runs'}.
+    </div>
+  )
+
   const svg = (
     <svg viewBox="0 0 400 250" className="scale-svg" role="img" aria-label={`${v.head}`}>
       <defs>
@@ -107,6 +115,7 @@ export function Scale({ board, compact = false }) {
             <button key={k} className={`pill ${basis === k ? 'active' : ''}`} style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => setBasis(k)}>{l}</button>
           ))}
         </div>
+        {calc}
       </div>
     )
   }
@@ -126,6 +135,7 @@ export function Scale({ board, compact = false }) {
       </div>
       <div className="scale-art big">{svg}</div>
       {sides}
+      {calc}
       <div className="scale-hint">{v.hint}</div>
       <div className="scale-facts">
         <div><span className="muted">Open interest</span><b>{num(oiC, oiC < 100 ? 1 : 0)} calls vs {num(oiP, oiP < 100 ? 1 : 0)} puts</b><em>{oiC > 0 && oiP > 0 ? `${(Math.max(oiC, oiP) / Math.min(oiC, oiP)).toFixed(2)} : 1 ${oiC >= oiP ? 'calls' : 'puts'}` : '—'}</em></div>

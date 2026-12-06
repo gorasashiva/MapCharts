@@ -366,3 +366,13 @@ input[type='checkbox'] { accent-color: var(--blue); width: 16px; height: 16px; p
 .scale-facts em { font-style: normal; color: var(--muted); }
 .scale-basis { display: flex; flex-direction: column; gap: 6px; }
 @media (max-width: 760px) { .scale-card.compact { grid-template-columns: 1fr; } }
+
+/* ---------- day open strip ---------- */
+.dayopen-strip { display: flex; gap: 28px; flex-wrap: wrap; align-items: baseline; padding: 10px 18px; border-bottom: 1px solid rgba(255,255,255,0.06); font-variant-numeric: tabular-nums; }
+.dayopen-strip > div { display: flex; gap: 8px; align-items: baseline; }
+.dayopen-strip .muted { font-size: 12px; }
+.dayopen-strip b { font-size: 16px; }
+.dayopen-strip em { font-style: normal; font-size: 12px; color: var(--muted); }
+.scale-calc { border: 1px solid rgba(255,209,102,0.45); background: rgba(255,209,102,0.08); border-radius: 12px; padding: 9px 14px; font-size: 14px; line-height: 1.45; animation: rise 0.4s var(--ease) both; }
+.scale-calc b { font-variant-numeric: tabular-nums; }
+.scale-card.compact .scale-calc { grid-column: 1 / -1; }
