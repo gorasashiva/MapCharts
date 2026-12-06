@@ -126,27 +126,54 @@ export function eagleAlerts(symbol: BotSymbol, tf: string, candles: Candle[], mo
 
 export type Print = [timeMs: number, price: number, qtyBase: number, side: 1 | -1]
 
-/** Footprint bars (volume at price split by aggressor) from raw prints, closed bars only. */
-export function buildFpBars(prints: Print[], tf: string, rowSize: number, now: number): FpBar[] {
-  const ms = (TF_SECONDS[tf] ?? 0) * 1000
-  const bars: FpBar[] = []
-  let cur: FpBar | null = null
-  for (const [t, p, q, s] of prints) {
-    const open = Math.floor(t / ms) * ms
-    if (open + ms > now) break // bar still forming
-    if (!cur || cur.time !== open) {
-      cur = { time: open, open: p, high: p, low: p, close: p, rows: new Map() }
-      bars.push(cur)
+/**
+ * Builds footprint bars (volume at price split by aggressor) one print at a time, so a long tape file can be
+ * streamed through it without ever holding the prints in memory. Prints must arrive in time order; a bar that
+ * would still be forming at `now` is left out.
+ */
+export class FpBuilder {
+  readonly bars: FpBar[] = []
+  private cur: FpBar | null = null
+  private readonly ms: number
+  private readonly rowSize: number
+  private readonly now: number
+  /** Set once a print belongs to a bar that has not closed yet: everything after it is ignored. */
+  done = false
+
+  // plain fields, not parameter properties: Node's strip-only TypeScript mode (what the server runs) rejects those
+  constructor(tf: string, rowSize: number, now: number) {
+    this.ms = (TF_SECONDS[tf] ?? 0) * 1000
+    this.rowSize = rowSize
+    this.now = now
+  }
+
+  add(t: number, p: number, q: number, s: number): void {
+    if (this.done) return
+    const open = Math.floor(t / this.ms) * this.ms
+    if (open + this.ms > this.now) {
+      this.done = true // bar still forming
+      return
     }
+    if (!this.cur || this.cur.time !== open) {
+      this.cur = { time: open, open: p, high: p, low: p, close: p, rows: new Map() }
+      this.bars.push(this.cur)
+    }
+    const cur = this.cur
     if (p > cur.high) cur.high = p
     if (p < cur.low) cur.low = p
     cur.close = p
-    const row = Math.floor(p / rowSize)
+    const row = Math.floor(p / this.rowSize)
     const e = cur.rows.get(row) ?? [0, 0]
     e[s > 0 ? 0 : 1] += q
     cur.rows.set(row, e)
   }
-  return bars
+}
+
+/** Footprint bars from raw prints, closed bars only. */
+export function buildFpBars(prints: Print[], tf: string, rowSize: number, now: number): FpBar[] {
+  const b = new FpBuilder(tf, rowSize, now)
+  for (const [t, p, q, s] of prints) b.add(t, p, q, s)
+  return b.bars
 }
 
 export function footprintAlerts(symbol: BotSymbol, tf: string, bars: FpBar[], sinceTime: number, setups?: Partial<Record<FpSetup, boolean>>): Alert[] {

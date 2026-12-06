@@ -1,13 +1,35 @@
 import { describe, expect, it } from 'vitest'
 import type { Candle } from '../core/types'
 import { CAPTION_LIMIT, captionBlock, captionEagle, captionFootprint, captionIndibot, clipCaption, esc, fmtDiff, fmtPrice, planLines } from './format'
-import { blockAlerts, buildFpBars, closedOnly, eagleAlerts, footprintAlerts, indibotAlerts, type Print } from './detect'
+import { blockAlerts, buildFpBars, closedOnly, eagleAlerts, FpBuilder, footprintAlerts, indibotAlerts, type Print } from './detect'
 import { redact, sendMessage, sendPhoto } from './telegram'
 import { emptyState, getSince, hasSent, markSent, parseState, prune, setSince } from './state'
 import { countWatchers, parseConfig } from './config'
 import { DEFAULT_CONFIG } from './types'
 
 const MIN = 60_000
+
+// The project has no Node type definitions (it is browser code), so this guard reaches Node through globalThis.
+const proc = (globalThis as unknown as { process: { versions: { node: string }; execPath: string; cwd: () => string } }).process
+type Spawn = (cmd: string, args: string[], o: { cwd: string; encoding: string }) => { status: number | null; stdout: string; stderr: string }
+
+describe('server runtime', () => {
+  const [major, minor] = proc.versions.node.split('.').map(Number)
+  const canStrip = major > 22 || (major === 22 && minor >= 18)
+
+  // The service runs these files with plain Node (no bundler), whose TypeScript mode only erases types. Syntax
+  // that needs real compilation (parameter properties, enums) or an import without a .ts extension passes tsc and
+  // vitest but crashes there, so load every module the way the server does.
+  it.runIf(canStrip)('every bot module loads under Node\'s own TypeScript stripping', async () => {
+    const { spawnSync } = (await import('node:child_process' as string)) as { spawnSync: Spawn }
+    const mods = ['types', 'format', 'detect', 'telegram', 'state', 'config', 'chartDraw']
+    const script = `${mods.map((m) => `await import('./src/bot/${m}.ts')`).join('\n')}\nconsole.log('loaded')`
+    const r = spawnSync(proc.execPath, ['--input-type=module', '-e', script], { cwd: proc.cwd(), encoding: 'utf8' })
+    expect(r.stderr).not.toContain('ERR_')
+    expect(r.stdout.trim()).toBe('loaded')
+    expect(r.status).toBe(0)
+  })
+})
 
 /** Deterministic wavy series (several EMA crossovers) of candles starting at a round time. */
 function wave(n: number, tfMin: number, start = Date.UTC(2026, 0, 5)): Candle[] {
@@ -156,6 +178,24 @@ describe('footprint bars and alerts', () => {
     expect(bars[0]).toMatchObject({ open: 100.2, high: 100.7, low: 99.6, close: 99.6 })
     expect(bars[0].rows.get(Math.floor(100.2 / 0.5))).toEqual([2, 0])
     expect(bars[0].rows.get(Math.floor(100.7 / 0.5))).toEqual([0, 3])
+  })
+
+  it('the streaming builder (used on the tape files) gives exactly the batch result and stops at the forming bar', () => {
+    const t0 = Date.UTC(2026, 0, 5)
+    const prints: Print[] = []
+    for (let i = 0; i < 4000; i++) prints.push([t0 + i * 1500, 100 + Math.sin(i / 40) * 3, 1 + (i % 3), i % 2 ? 1 : -1])
+    const now = t0 + 3000 * 1500
+    const batch = buildFpBars(prints, '5m', 0.5, now)
+    const live = new FpBuilder('5m', 0.5, now)
+    let seen = 0
+    for (const [t, p, q, s] of prints) {
+      live.add(t, p, q, s)
+      seen++
+      if (live.done) break
+    }
+    expect(live.bars).toEqual(batch)
+    expect(live.done).toBe(true)
+    expect(seen).toBeLessThan(prints.length) // it stopped reading once the forming bar began
   })
 
   it('needs enough bars before it will signal anything', () => {

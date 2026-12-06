@@ -16,17 +16,18 @@
 //
 // Env (the service reads /etc/candl/telegram.env):
 //   TELEGRAM_BOT_TOKEN   from @BotFather        TELEGRAM_CHAT_ID   the channel id (e.g. -1001234567890)
-//   TAPE_URL             default http://127.0.0.1:8787 (the tape recorder, for footprint data)
+//   TAPE_DIR             default /var/lib/candl/tape (the recorder's files, read directly for footprint data)
 //   BOT_STATE            default /var/lib/candl/telegram/state.json
-// Options: --config <file>  --state <file>  --tape-dir <dir> (read prints from files instead of TAPE_URL)
+// Options: --config <file>  --state <file>  --tape-dir <dir> (override TAPE_DIR, e.g. an exported tape on a laptop)
 //
 // The token is never printed; every error message is scrubbed before it is logged.
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
-import { gunzipSync } from 'node:zlib'
+import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { createInterface } from 'node:readline'
+import { createGunzip } from 'node:zlib'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
-import { blockAlerts, buildFpBars, closedOnly, eagleAlerts, footprintAlerts, indibotAlerts } from '../src/bot/detect.ts'
+import { blockAlerts, closedOnly, eagleAlerts, FpBuilder, footprintAlerts, indibotAlerts } from '../src/bot/detect.ts'
 import { drawScene, IMAGE_H, IMAGE_W } from '../src/bot/chartDraw.ts'
 import { countWatchers, parseConfig } from '../src/bot/config.ts'
 import { barClose, captionOnline, fmtTime } from '../src/bot/format.ts'
@@ -50,8 +51,7 @@ const TEST = flag('test')
 const ASOF = opt('asof', null)
 const LOOKBACK_MS = Number(opt('lookback-hours', '0')) * 3600 * 1000
 const OUT_DIR = path.join(HERE, 'out')
-const TAPE_URL = process.env.TAPE_URL ?? 'http://127.0.0.1:8787'
-const TAPE_DIR = opt('tape-dir', null)
+const TAPE_DIR = opt('tape-dir', process.env.TAPE_DIR ?? '/var/lib/candl/tape')
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN ?? ''
 const CHAT = process.env.TELEGRAM_CHAT_ID ?? ''
 const creds = { token: TOKEN, chatId: CHAT }
@@ -120,32 +120,52 @@ async function fetchCandles(symbol, tf, bars, endMs) {
     .sort((a, b) => a.time - b.time)
 }
 
-/** Raw prints [timeMs, price, qtyBase, side] in [from, to]: from the recorder, or from tape files in dry-run. */
-async function loadPrints(symbol, fromMs, toMs) {
-  if (TAPE_DIR) {
-    const out = []
-    const dir = path.join(TAPE_DIR, symbol)
-    const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10)
-    const files = existsSync(dir) ? readdirSync(dir).filter((f) => /^\d{4}-\d\d-\d\d\.ndjson(\.gz)?$/.test(f)).sort() : []
-    for (const f of files) {
-      const day = f.slice(0, 10)
-      if (day < dayOf(fromMs) || day > dayOf(toMs)) continue
-      const buf = readFileSync(path.join(dir, f))
-      for (const line of (f.endsWith('.gz') ? gunzipSync(buf) : buf).toString('utf8').split('\n')) {
-        if (line.length < 5) continue
-        try {
-          const [us, p, q, s] = JSON.parse(line)
-          const t = us / 1000
-          if (t >= fromMs && t <= toMs) out.push([t, p, q, s > 0 ? 1 : -1])
-        } catch {
-          /* cut-off last line */
-        }
-      }
-    }
-    return out.sort((a, b) => a[0] - b[0])
+let warnedNoTape = false
+
+/**
+ * Footprint bars for the last `bars` closed bars, streamed straight from the recorder's daily tape files
+ * (`<TAPE_DIR>/<SYMBOL>/<YYYY-MM-DD>.ndjson[.gz]`, one `[timeUs, price, qtyBase, side]` per line).
+ * Prints are folded into bars as they are read, so memory stays tiny however long the file is, and the
+ * recorder itself is never asked for anything (it is only read from, like `tail`).
+ */
+async function loadFpBars(symbol, tf, bars, now) {
+  const tfMs = TF_SECONDS[tf] * 1000
+  const to = Math.floor(now / tfMs) * tfMs
+  const from = to - bars * tfMs
+  const dir = path.join(TAPE_DIR, symbol)
+  if (!existsSync(dir)) {
+    if (!warnedNoTape) log(`no tape folder at ${dir}: footprint alerts are off until the recorder's files are there`)
+    warnedNoTape = true
+    return []
   }
-  const json = await getJson(`${TAPE_URL}/tape/trades?symbol=${symbol}&from=${Math.floor(fromMs)}&to=${Math.floor(toMs)}`)
-  return json.prints ?? []
+  const DAY = 86_400_000
+  const builder = new FpBuilder(tf, SYMBOL_INFO[symbol].rowSize, now)
+  for (let d = Math.floor(from / DAY) * DAY; d <= to && !builder.done; d += DAY) {
+    const plain = path.join(dir, `${new Date(d).toISOString().slice(0, 10)}.ndjson`)
+    const file = existsSync(plain) ? plain : existsSync(`${plain}.gz`) ? `${plain}.gz` : null
+    if (!file) continue
+    const input = file.endsWith('.gz') ? createReadStream(file).pipe(createGunzip()) : createReadStream(file)
+    const rl = createInterface({ input, crlfDelay: Infinity })
+    try {
+      for await (const line of rl) {
+        if (line.length < 5) continue
+        let rec
+        try {
+          rec = JSON.parse(line)
+        } catch {
+          continue // a cut-off last line
+        }
+        const t = rec[0] / 1000
+        if (t < from) continue
+        builder.add(t, rec[1], rec[2], rec[3])
+        if (builder.done) break
+      }
+    } finally {
+      rl.close()
+      input.destroy()
+    }
+  }
+  return builder.bars
 }
 
 // ---------------------------------------------------------------- rendering + sending ---------------------------
@@ -195,14 +215,11 @@ const lastTrigger = new Map()
 const BAR_LOOKBACK = 720
 
 async function runWatcher(w, now, shared) {
-  const tfMs = TF_SECONDS[w.tf] * 1000
   let alerts = []
   let barTime // newest bar time handled by this run
   if (w.kind === 'footprint') {
-    const bars = Math.min(200, Math.floor((47 * 3600 * 1000) / tfMs))
-    const to = Math.floor(now / tfMs) * tfMs
-    const prints = await loadPrints(w.symbol, to - bars * tfMs, now)
-    const fp = buildFpBars(prints, w.tf, SYMBOL_INFO[w.symbol].rowSize, now)
+    // the setups need about 60 bars of context (swing, trend EMA, 20-bar averages): 100 is comfortable
+    const fp = await loadFpBars(w.symbol, w.tf, 100, now)
     if (!fp.length) return []
     barTime = fp[fp.length - 1].time
     const since = getSince(state, w.id) ?? (LOOKBACK_MS > 0 ? barTime - LOOKBACK_MS : barTime)

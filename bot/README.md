@@ -79,4 +79,7 @@ sudo systemctl restart candl-telegram    # after editing bot/config.json
 
 * These are the indicators' signals, not advice. Nothing here has been shown to be profitable after costs; use the
   stop and targets as the indicators define them, and size your own risk.
-* Footprint alerts need the tape recorder (`candl-tape`) running on the same machine.
+* Footprint alerts read the tape recorder's daily files (`/var/lib/candl/tape/<SYMBOL>/<day>.ndjson`) directly, a
+  line at a time, so they need `candl-tape` recording on the same machine but never ask it for anything.
+* The bot is deliberately light: it holds only the last ~100 footprint bars and ~720 candles per market, and the
+  service is capped at 450 MB.

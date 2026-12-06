@@ -13,7 +13,7 @@ User=CANDL_USER
 WorkingDirectory=CANDL_REPO
 EnvironmentFile=/etc/candl/telegram.env
 Environment=BOT_STATE=/var/lib/candl/telegram/state.json
-Environment=TAPE_URL=http://127.0.0.1:8787
+Environment=TAPE_DIR=/var/lib/candl/tape
 ExecStart=/usr/bin/env node bot/telegramBot.mjs
 Restart=always
 RestartSec=20
