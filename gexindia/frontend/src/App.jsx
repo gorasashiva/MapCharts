@@ -135,8 +135,8 @@ export default function App() {
   }, [symbol, replay?.day, replay?.expiry, replay?.ts, times]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const mode = status?.mode
-  const statusLabel = mode === 'demo' ? 'Demo data' : status?.market_open ? 'Live' : 'Market closed'
-  const statusColor = mode === 'demo' ? 'var(--purple)' : status?.market_open ? 'var(--green)' : 'var(--dim)'
+  const statusLabel = mode === 'demo' ? 'Demo data' : status?.market_open && !(symbol === 'XAUT' && status?.markets?.XAUT?.open === false && !replaying) ? 'Live' : 'Market closed'
+  const statusColor = mode === 'demo' ? 'var(--purple)' : statusLabel === 'Live' ? 'var(--green)' : 'var(--dim)'
   setAsOfDay(replaying ? replay.day : null) // DTE counts from the replayed day
   const rExpiries = replaying ? (rIndex.find((d) => d.day === replay.day)?.sessions || []).filter((s) => s.symbol === symbol).map((s) => s.expiry) : []
   const props = replaying
@@ -152,7 +152,10 @@ export default function App() {
     card.style.setProperty('--my', `${e.clientY - r.top}px`)
   }
   const tone = board && NEEDS_BOARD.has(page) ? (board.totals.net_gex < 0 ? 'app-short' : 'app-long') : ''
-  const live = mode === 'demo' || status?.market_open
+  // gold's GEX is shown only while the gold market is open (Mon 04:30 IST to Sat 03:30 IST in winter, an hour earlier in summer)
+  const gold = status?.markets?.XAUT
+  const closedGold = symbol === 'XAUT' && gold && gold.open === false && !replaying
+  const live = (mode === 'demo' || status?.market_open) && !closedGold
 
   return (
     <div className={`${tone} ${replaying ? 'replaying' : ''}`} style={{ height: '100%' }}>
@@ -195,7 +198,7 @@ export default function App() {
               <ReplayBar index={rIndex} symbol={symbol} replay={replay} setReplay={setReplay} times={times} onExit={exitReplay} />
             )}
           </div>
-        {error && NEEDS_BOARD.has(page) && (
+        {error && NEEDS_BOARD.has(page) && !closedGold && (
           <div className="page" style={{ paddingBottom: 0 }}>
             <div className="err-banner">
               {error}{' '}
@@ -203,14 +206,23 @@ export default function App() {
             </div>
           </div>
         )}
-          {NEEDS_BOARD.has(page) && !board && !error && (
+          {NEEDS_BOARD.has(page) && !board && !error && !closedGold && (
             <div className="page"><div className="skeleton"><div style={{ height: 60, width: '45%' }} /><div /><div style={{ height: 380 }} /></div></div>
           )}
           <div className="view" key={`${page}-${symbol}`}>
-            {board && page === 'dashboard' && <Dashboard {...props} />}
-            {board && page === 'gex' && <GexPage {...props} />}
-            {board && page === 'chart' && <ChartPage {...props} />}
-            {board && page === 'scale' && <ScalePage board={board} />}
+            {board && !closedGold && page === 'dashboard' && <Dashboard {...props} />}
+            {board && !closedGold && page === 'gex' && <GexPage {...props} />}
+            {board && !closedGold && page === 'chart' && <ChartPage {...props} />}
+            {board && !closedGold && page === 'scale' && <ScalePage board={board} />}
+            {closedGold && NEEDS_BOARD.has(page) && (
+              <div className="page" style={{ maxWidth: 760 }}>
+                <div className="card closed-card">
+                  <div className="scale-head big">Gold market is closed</div>
+                  <div className="muted" style={{ fontSize: 16, margin: '8px 0 14px' }}>Gold GEX is shown only while gold trades. It reopens <b>{gold.reopens}</b>.</div>
+                  <div className="scale-hint">Gold's week runs {gold.week}. BTC and ETH are available all week.</div>
+                </div>
+              </div>
+            )}
             {page === 'calculator' && <Calculator {...props} />}
             {page === 'integrations' && <Integrations symbols={symbols} onSaved={() => setVersion((v) => v + 1)} />}
           </div>

@@ -11,6 +11,8 @@ User=CANDL_USER
 WorkingDirectory=CANDL_REPO/gexindia/backend
 ExecStart=CANDL_REPO/gexindia/.venv/bin/uvicorn main:app --host 127.0.0.1 --port 8790
 Environment=GEX_DATA_DIR=/var/lib/candl/gexindia
+# the day-open GEX alert uses the same Telegram bot as the signal bot (optional: no file, no alerts)
+EnvironmentFile=-/etc/candl/telegram.env
 # capped so it can never starve the recorders on the 2 GB instance
 MemoryMax=300M
 Restart=always

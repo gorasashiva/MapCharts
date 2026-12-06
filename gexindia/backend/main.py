@@ -12,9 +12,12 @@ from fastapi.staticfiles import StaticFiles
 
 from config import IST, ROOT
 from delta import DataError
+from alerts import window_text
 from engine import Engine, market_open
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+# httpx logs every request URL, and a Telegram URL carries the bot token: keep those lines out of the journal
+logging.getLogger("httpx").setLevel(logging.WARNING)
 engine = Engine()
 
 
@@ -47,7 +50,8 @@ async def _guard(coro):
 async def status():
     return {
         "mode": engine.mode,
-        "market_open": market_open(),
+        "market_open": market_open(None),
+        "markets": {"XAUT": window_text("XAUT")},
         "now": datetime.now(IST).isoformat(),
         "errors": engine.errors,
         "last_poll": engine.last_poll,

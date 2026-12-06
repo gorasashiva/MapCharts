@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 from config import IST, load_settings, save_settings
 from delta import DEFAULT_SETTLE_HOUR_UTC, DeltaClient
+from alerts import check_open_alerts, market_open as _market_open
 from gex import compute_board, years_to_expiry
 from store import Store
 
@@ -18,9 +19,9 @@ SAVE_EVERY = 60.0  # seconds between stored snapshots per (coin, expiry); the li
 KEEP_DAYS = 30
 
 
-def market_open(now: datetime | None = None) -> bool:
-    """Crypto options trade around the clock."""
-    return True
+def market_open(symbol: str | None = None, now: datetime | None = None) -> bool:
+    """BTC and ETH options trade around the clock; gold only inside its weekly window (alerts.py)."""
+    return _market_open(symbol, now)
 
 
 def default_settle(symbol: str, expiry: str) -> datetime:
@@ -98,7 +99,7 @@ class Engine:
             self.steps[symbol] = gaps[0]
         board = compute_board(symbol, expiry, settle, spot, rows, float(self.settings["risk_free_rate"]))
         key = (symbol, expiry)
-        if board["ts"] - self.last_saved.get(key, 0) >= SAVE_EVERY:
+        if market_open(symbol) and board["ts"] - self.last_saved.get(key, 0) >= SAVE_EVERY:
             self.store.save(board, src="live")
             self.last_saved[key] = board["ts"]
         self.boards[key] = board
@@ -150,7 +151,7 @@ class Engine:
     async def day_open(self, symbol: str) -> dict | None:
         """Gold's trading day opens at 6 pm New York time (04:30 IST in winter, 03:30 IST in summer: the zone database
         handles daylight saving). Returns the open price of that minute, or None for coins without a day-open rule."""
-        if symbol != "XAUT":
+        if symbol != "XAUT" or not market_open(symbol):
             return None
         ny = ZoneInfo("America/New_York")
         now = datetime.now(ny)
@@ -269,7 +270,7 @@ class Engine:
             session_day=day,
             session_range=[lo, hi],
             mode="replay" if replay else self.mode,
-            market_open=False if replay else market_open(),
+            market_open=False if replay else market_open(sym),
             replay=replay,
             lot=1,
             step=self.steps.get(sym, 1.0),
@@ -363,7 +364,7 @@ class Engine:
                 assets = await self.client.assets()
                 wanted = self.settings["poll_symbols"] or sorted(assets)
                 for sym in wanted:
-                    if sym not in assets:
+                    if sym not in assets or not market_open(sym):
                         continue
                     try:
                         for exp in (await self.expiries(sym))[: int(self.settings["poll_expiries"])]:
@@ -373,6 +374,10 @@ class Engine:
                         self.errors[sym] = str(e)
                         log.warning("poll %s failed: %s", sym, e)
                 self.last_poll = time.time()
+                try:
+                    await check_open_alerts(self)
+                except Exception as e:  # noqa: BLE001 - alerts must never stop the recorder
+                    log.warning("open alerts: %s", e)
                 if time.time() - last_prune > 86400:
                     await asyncio.to_thread(self.store.prune, KEEP_DAYS)
                     last_prune = time.time()
