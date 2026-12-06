@@ -2,10 +2,10 @@
  * Market sessions + previous 1H / 4H high & low.
  *
  * Sessions are defined in their own city's local time, so daylight saving is
- * handled automatically:
+ * detected automatically from the platform's timezone database (Intl):
  *   Asia     — Tokyo time (Japan has no DST)
- *   London   — UK time (BST: last Sunday of March 01:00 UTC -> last Sunday of October 01:00 UTC)
- *   New York — US Eastern time (EDT: 2nd Sunday of March 07:00 UTC -> 1st Sunday of November 06:00 UTC)
+ *   London   — UK time (BST from the last Sunday of March to the last Sunday of October)
+ *   New York — US Eastern time (EDT from the 2nd Sunday of March to the 1st Sunday of November)
  * Each session instance tracks its high / low over the bars inside it (growing
  * live while the session is open).
  *
@@ -83,43 +83,46 @@ const MIN = 60_000
 const HOUR = 3_600_000
 const DAY = 86_400_000
 
-const nthSunday = (year: number, month: number, nth: number): number => 1 + ((7 - new Date(Date.UTC(year, month, 1)).getUTCDay()) % 7) + (nth - 1) * 7
-const lastSunday = (year: number, month: number): number => {
-  const last = new Date(Date.UTC(year, month + 1, 0))
-  return last.getUTCDate() - last.getUTCDay()
-}
-const dstCache = new Map<string, [number, number]>()
-function dstWindow(kind: 'us' | 'eu', year: number): [number, number] {
-  const k = `${kind}${year}`
-  let w = dstCache.get(k)
-  if (!w) {
-    w =
-      kind === 'us'
-        ? [Date.UTC(year, 2, nthSunday(year, 2, 2), 7), Date.UTC(year, 10, nthSunday(year, 10, 1), 6)]
-        : [Date.UTC(year, 2, lastSunday(year, 2), 1), Date.UTC(year, 9, lastSunday(year, 9), 1)]
-    dstCache.set(k, w)
+const offsetFmt = new Map<SessTz, Intl.DateTimeFormat>()
+const offsetCache = new Map<string, number>()
+
+/**
+ * UTC offset (minutes) of a zone at instant t, read from the platform's timezone database (Intl), so daylight
+ * saving is detected for any year and follows rule changes. Offsets only change on a whole UTC hour, so one
+ * lookup per zone per hour is exact (formatToParts is slow and this runs for every bar).
+ */
+export function tzOffsetMin(tz: SessTz, t: number): number {
+  if (tz === 'UTC') return 0
+  const hour = Math.floor(t / HOUR)
+  const key = `${tz}|${hour}`
+  const hit = offsetCache.get(key)
+  if (hit !== undefined) return hit
+  let f = offsetFmt.get(tz)
+  if (!f) {
+    f = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' })
+    offsetFmt.set(tz, f)
   }
-  return w
+  const at = hour * HOUR
+  const part = (k: string): number => Number(f.formatToParts(at).find((x) => x.type === k)?.value)
+  const off = Math.round((Date.UTC(part('year'), part('month') - 1, part('day'), part('hour'), part('minute')) - at) / MIN)
+  if (offsetCache.size > 20_000) offsetCache.clear()
+  offsetCache.set(key, off)
+  return off
 }
 
-/** UTC offset (minutes) of a zone at instant t. */
-export function tzOffsetMin(tz: SessTz, t: number): number {
-  switch (tz) {
-    case 'Asia/Tokyo':
-      return 540
-    case 'Asia/Kolkata':
-      return 330
-    case 'UTC':
-      return 0
-    case 'Europe/London': {
-      const [s, e] = dstWindow('eu', new Date(t).getUTCFullYear())
-      return t >= s && t < e ? 60 : 0
-    }
-    case 'America/New_York': {
-      const [s, e] = dstWindow('us', new Date(t).getUTCFullYear())
-      return t >= s && t < e ? -240 : -300
-    }
+/**
+ * Typical bar spacing (ms): the median gap between the last bars. A single odd gap (weekend, a data hole, the
+ * first two loaded bars) must not decide how wide a bar is.
+ */
+export function barSpacing(bars: { time: number }[]): number {
+  const gaps: number[] = []
+  for (let i = Math.max(1, bars.length - 60); i < bars.length; i++) {
+    const g = bars[i].time - bars[i - 1].time
+    if (g > 0) gaps.push(g)
   }
+  if (!gaps.length) return MIN
+  gaps.sort((x, y) => x - y)
+  return gaps[Math.floor(gaps.length / 2)]
 }
 
 /** Local wall-clock of t in tz, as fake-UTC ms (read with getUTC*). */
@@ -175,7 +178,7 @@ export function computeSessions(bars: SessBar[], opts: Partial<SessionsOptions> 
   const boxes: SessionBox[] = []
   const n = bars.length
   if (!n) return { boxes, prev1h: [], prev4h: [] }
-  const barMs = n > 1 ? bars[n - 1].time - bars[n - 2].time : MIN
+  const barMs = barSpacing(bars)
 
   o.sessions.forEach((def, si) => {
     if (!def.enabled) return

@@ -6,7 +6,7 @@
 
 import type { Candle, IndicatorDef, IndicatorParam } from '../../src/index'
 import type { Converters } from '../../src/drawings/types'
-import { SESSIONS_DEFAULTS, computeSessions, type SessionsOptions, type SessionsResult } from '../../src/overlays/sessionsModel'
+import { SESSIONS_DEFAULTS, barSpacing, computeSessions, type SessionsOptions, type SessionsResult } from '../../src/overlays/sessionsModel'
 import type { CanvasIndicatorContext } from './shankyCombo'
 
 type Rect = { x: number; y: number; width: number; height: number }
@@ -90,8 +90,9 @@ const fmtPrice = (p: number): string => (p >= 1000 ? p.toFixed(1) : p >= 10 ? p.
 export function drawSessions(g: CanvasRenderingContext2D, conv: Converters, rect: Rect, candles: Candle[], model: SessionsModel, _ctx: CanvasIndicatorContext): void {
   if (candles.length < 2) return
   const { display: s, result: r } = model
-  const barMs = candles[candles.length - 1].time - candles[candles.length - 2].time || 60_000
-  const barW = Math.abs(conv.timeToX(candles[1].time) - conv.timeToX(candles[0].time)) || 6
+  const barMs = barSpacing(candles)
+  const last = candles[candles.length - 1].time
+  const barW = Math.abs(conv.timeToX(last) - conv.timeToX(last - barMs)) || 6
   const t0 = conv.xToTime(rect.x) - barMs
   const t1 = conv.xToTime(rect.x + rect.width) + barMs
   const X = (t: number): number => conv.timeToX(t)

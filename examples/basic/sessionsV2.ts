@@ -9,7 +9,7 @@
 
 import type { Candle, IndicatorDef, IndicatorParam } from '../../src/index'
 import type { Converters } from '../../src/drawings/types'
-import { SESSIONS_DEFAULTS } from '../../src/overlays/sessionsModel'
+import { SESSIONS_DEFAULTS, barSpacing } from '../../src/overlays/sessionsModel'
 import { computeSessionProfiles, type SessionProfile, type SessionProfileOptions } from '../../src/overlays/sessionProfileModel'
 import type { CanvasIndicatorContext } from './shankyCombo'
 import { PALETTE, COL, colorOpts } from './flyingCpr'
@@ -164,7 +164,9 @@ function hline(g: CanvasRenderingContext2D, x0: number, x1: number, y: number, c
 export function drawSessionsV2(g: CanvasRenderingContext2D, conv: Converters, rect: Rect, candles: Candle[], model: SessionsV2Model, _ctx: CanvasIndicatorContext): void {
   if (candles.length < 2 || model.profiles.length === 0) return
   const d = model.display
-  const barW = Math.abs(conv.timeToX(candles[1].time) - conv.timeToX(candles[0].time)) || 6
+  const barMs = barSpacing(candles)
+  const lastT = candles[candles.length - 1].time
+  const barW = Math.abs(conv.timeToX(lastT) - conv.timeToX(lastT - barMs)) || 6
   const X = (t: number): number => conv.timeToX(t)
   const Y = (v: number): number => conv.priceToY(v)
   const right = rect.x + rect.width
