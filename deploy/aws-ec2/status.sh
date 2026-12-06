@@ -7,6 +7,10 @@ echo "== services"
 for s in candl-tape candl-book candl-map nginx; do
   printf '%-12s %s\n' "$s" "$(systemctl is-active "$s")"
 done
+# the Telegram signal bot is optional: shown only once telegram-setup.sh has installed it
+if [[ -f /etc/systemd/system/candl-telegram.service ]]; then
+  printf '%-14s %s\n' candl-telegram "$(systemctl is-active candl-telegram)"
+fi
 
 echo "== recorders"
 curl -fsS --max-time 5 http://127.0.0.1:8787/tape/status | head -c 600; echo

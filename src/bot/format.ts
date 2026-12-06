@@ -1,0 +1,206 @@
+// Telegram message text for the signal bot: clear, structured captions (HTML parse mode) a trader can act on
+// at a glance. Pure functions; every caption stays under Telegram's 1024-character photo-caption limit.
+
+import { SYMBOL_INFO, type BotSymbol } from './types.ts'
+
+export const CAPTION_LIMIT = 1024
+
+/** Escape text for Telegram's HTML parse mode. */
+export const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+export function fmtPrice(symbol: BotSymbol, p: number): string {
+  const d = SYMBOL_INFO[symbol].decimals
+  return p.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d })
+}
+
+/** Signed price difference, e.g. "+25.30" / "−25.30" (a real minus sign reads better in Telegram). */
+export function fmtDiff(symbol: BotSymbol, d: number): string {
+  const dec = SYMBOL_INFO[symbol].decimals
+  const s = Math.abs(d).toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec })
+  return `${d < 0 ? '−' : '+'}${s}`
+}
+
+export function fmtPct(d: number, base: number): string {
+  if (!(base > 0)) return ''
+  const v = (d / base) * 100
+  return `${v < 0 ? '−' : '+'}${Math.abs(v).toFixed(2)}%`
+}
+
+const IST = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false })
+
+/** "06 Dec 21:30 IST" */
+export function fmtTime(ms: number): string {
+  return `${IST.format(new Date(ms)).replace(',', '')} IST`
+}
+
+/** Bar-open time → the time the bar closed (open + timeframe). */
+export const barClose = (openMs: number, tfSec: number): number => openMs + tfSec * 1000
+
+export interface TradePlan {
+  side: 1 | -1
+  entry: number
+  stop: number
+  targets: number[]
+}
+
+const rOf = (plan: TradePlan, price: number): number => {
+  const risk = Math.abs(plan.entry - plan.stop)
+  return risk > 0 ? Math.abs(price - plan.entry) / risk : 0
+}
+
+const fmtR = (r: number): string => `${Number.isInteger(Math.round(r * 10) / 10) ? Math.round(r) : r.toFixed(1)}R`
+
+/** Entry / stop / take-profit lines with distances, one per row, monospaced numbers. */
+export function planLines(symbol: BotSymbol, plan: TradePlan, entryLabel = 'Entry'): string[] {
+  const risk = Math.abs(plan.entry - plan.stop)
+  const lines = [`📍 <b>${esc(entryLabel)}</b>  <code>${fmtPrice(symbol, plan.entry)}</code>`]
+  lines.push(`🛑 <b>Stop</b>   <code>${fmtPrice(symbol, plan.stop)}</code>  (${fmtDiff(symbol, plan.stop - plan.entry)} · ${fmtPct(plan.stop - plan.entry, plan.entry)})`)
+  plan.targets.forEach((t, i) => {
+    const name = plan.targets.length > 1 ? `TP${i + 1}` : 'Target'
+    lines.push(`🎯 <b>${name}</b>  <code>${fmtPrice(symbol, t)}</code>  (${fmtDiff(symbol, t - plan.entry)} · ${fmtR(rOf(plan, t))})`)
+  })
+  lines.push(`⚖️ 1R = <code>${fmtPrice(symbol, risk)}</code>`)
+  return lines
+}
+
+const dirWord = (side: 1 | -1): string => (side > 0 ? 'BUY' : 'SELL')
+const dirEmoji = (side: 1 | -1): string => (side > 0 ? '🟢' : '🔴')
+
+/** Cut a caption to the Telegram limit without splitting an HTML tag. */
+export function clipCaption(s: string): string {
+  if (s.length <= CAPTION_LIMIT) return s
+  const cut = s.slice(0, CAPTION_LIMIT - 1)
+  const lt = cut.lastIndexOf('<')
+  const gt = cut.lastIndexOf('>')
+  return `${lt > gt ? cut.slice(0, lt) : cut}…`
+}
+
+// ---------------------------------------------------------------- SUPER INDIBOT ----------------------------------
+
+export interface IndibotCaptionInput {
+  symbol: BotSymbol
+  tf: string
+  /** Time the signal bar CLOSED (ms). */
+  closedAt: number
+  plan: TradePlan
+}
+
+export function captionIndibot(i: IndibotCaptionInput): string {
+  const info = SYMBOL_INFO[i.symbol]
+  const up = i.plan.side > 0
+  const lines = [
+    `${dirEmoji(i.plan.side)} <b>${dirWord(i.plan.side)} · ${esc(info.name)}</b> · ${esc(i.tf)}`,
+    `🤖 <b>SUPER INDIBOT</b> — EMA 11 crossed ${up ? 'above' : 'below'} EMA 34`,
+    '',
+    ...planLines(i.symbol, i.plan, 'Entry (bar close)'),
+    '',
+    `⏱ ${fmtTime(i.closedAt)} · ${up ? 'bullish' : 'bearish'} ribbon flip`,
+  ]
+  return clipCaption(lines.join('\n'))
+}
+
+// ---------------------------------------------------------------- EAGLE SCALPING ------------------------------
+
+export interface EagleCaptionInput {
+  symbol: BotSymbol
+  tf: string
+  mode: string
+  /** Time the pivot was CONFIRMED (the signal bar's close), ms. */
+  confirmedAt: number
+  pivotTime: number
+  barsSincePivot: number
+  plan: TradePlan
+  /** Last closed price and its distance from the entry in R. */
+  now: number
+  rNow: number
+  /** How many of the targets price has already reached since the pivot (Eagle confirms late). */
+  reached: number
+}
+
+export function captionEagle(i: EagleCaptionInput): string {
+  const info = SYMBOL_INFO[i.symbol]
+  const buy = i.plan.side > 0
+  const status =
+    i.reached === 0
+      ? `✅ <b>Fresh</b> — no target reached yet, price ${Math.abs(i.rNow) < 0.5 ? 'still near the entry' : i.rNow >= 0 ? 'moving your way' : 'pulled back toward the stop'}`
+      : `⚠️ <b>Late</b> — ${i.reached === 1 ? 'TP1 is' : `TP1–TP${i.reached} are`} already behind price. The levels are shown for reference; the entry (pivot close) is no longer at market`
+  const lines = [
+    `${dirEmoji(i.plan.side)} <b>${dirWord(i.plan.side)} · ${esc(info.name)}</b> · ${esc(i.tf)}`,
+    `🦅 <b>EAGLE SCALPING</b> · ${esc(i.mode)} mode — confirmed swing ${buy ? 'LOW' : 'HIGH'}`,
+    status,
+    '',
+    ...planLines(i.symbol, i.plan, 'Entry (pivot close)'),
+    '',
+    `📌 Pivot ${fmtTime(i.pivotTime)} · confirmed ${i.barsSincePivot} bars later`,
+    `📈 Price now <code>${fmtPrice(i.symbol, i.now)}</code> (${i.rNow >= 0 ? '+' : '−'}${Math.abs(i.rNow).toFixed(2)}R from the entry)`,
+  ]
+  return clipCaption(lines.join('\n'))
+}
+
+// ---------------------------------------------------------------- VOLUME FOOTPRINT ----------------------------
+
+export interface FootprintCaptionInput {
+  symbol: BotSymbol
+  tf: string
+  closedAt: number
+  setupLabel: string
+  why: string
+  plan: TradePlan
+  /** True when the entry is a resting limit order, false when it is taken at the next open. */
+  limit: boolean
+  zone: [number, number]
+}
+
+export function captionFootprint(i: FootprintCaptionInput): string {
+  const info = SYMBOL_INFO[i.symbol]
+  const lines = [
+    `${dirEmoji(i.plan.side)} <b>${dirWord(i.plan.side)} · ${esc(info.name)}</b> · ${esc(i.tf)}`,
+    `👣 <b>VOLUME FOOTPRINT</b> — ${esc(i.setupLabel)}`,
+    `<i>${esc(i.why)}</i>`,
+    '',
+    ...planLines(i.symbol, i.plan, i.limit ? 'Entry (limit)' : 'Entry (next open)'),
+    '',
+    `🧱 Zone <code>${fmtPrice(i.symbol, i.zone[0])}</code> – <code>${fmtPrice(i.symbol, i.zone[1])}</code>`,
+    `⏱ ${fmtTime(i.closedAt)}`,
+  ]
+  return clipCaption(lines.join('\n'))
+}
+
+// ---------------------------------------------------------------- 1H / 4H BLOCKS ------------------------------
+
+export interface BlockCaptionInput {
+  symbol: BotSymbol
+  tf: string
+  side: 'high' | 'low'
+  formedAt: number
+  top: number
+  bottom: number
+  lowTfLevel: number
+  highTfLevel: number
+  price: number
+  /** The other active block, for context. */
+  other?: { side: 'high' | 'low'; top: number; bottom: number }
+}
+
+export function captionBlock(i: BlockCaptionInput): string {
+  const info = SYMBOL_INFO[i.symbol]
+  const res = i.side === 'high'
+  // distance from price to the near edge of the zone: resistance sits above price, support below
+  const gap = res ? i.bottom - i.price : i.price - i.top
+  const where = gap >= 0 ? `${fmtPrice(i.symbol, gap)} ${res ? 'below' : 'above'} the zone` : 'inside / through the zone'
+  const lines = [
+    `${res ? '🟥' : '🟩'} <b>NEW 1H/4H ${res ? 'HIGH' : 'LOW'} BLOCK · ${esc(info.name)}</b>`,
+    `🧱 <b>${res ? 'Resistance' : 'Support'} zone</b>  <code>${fmtPrice(i.symbol, i.bottom)}</code> – <code>${fmtPrice(i.symbol, i.top)}</code>`,
+    `The 1H and 4H ${res ? 'highs' : 'lows'} lined up: 1H <code>${fmtPrice(i.symbol, i.lowTfLevel)}</code> · 4H <code>${fmtPrice(i.symbol, i.highTfLevel)}</code>`,
+    '',
+    `📈 Price <code>${fmtPrice(i.symbol, i.price)}</code> — ${where}`,
+  ]
+  if (i.other) lines.push(`↔️ Other side: ${i.other.side === 'high' ? 'resistance' : 'support'} <code>${fmtPrice(i.symbol, i.other.bottom)}</code> – <code>${fmtPrice(i.symbol, i.other.top)}</code>`)
+  lines.push('', `⏱ Formed ${fmtTime(i.formedAt)} · ${esc(i.tf)} chart`)
+  return clipCaption(lines.join('\n'))
+}
+
+/** One-line status message the bot posts when it starts. */
+export function captionOnline(symbols: BotSymbol[], watchers: number): string {
+  return `✅ <b>CandL signal bot online</b>\nTracking ${symbols.map((s) => esc(SYMBOL_INFO[s].name)).join(' · ')} — ${watchers} watchers (Eagle Scalping, SUPER INDIBOT, Volume Footprint, 1H/4H blocks).`
+}

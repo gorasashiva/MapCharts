@@ -82,3 +82,19 @@ days; the copy is the one that keeps them).
 - Billing → Budgets → a monthly budget of $25 with an email alert.
 - The new AWS free plan's credits expire; upgrade the account to a paid plan
   before then so the instance and its data are kept.
+
+## Telegram signal bot (optional, private)
+
+`bot/telegramBot.mjs` posts Eagle Scalping, SUPER INDIBOT, Volume Footprint and 1H/4H block signals for **gold, BTC
+and ETH only** to a private Telegram channel, each as a chart image with entry, stop and targets. Full guide:
+[bot/README.md](../../bot/README.md).
+
+```sh
+~/candl-platform/deploy/aws-ec2/telegram-setup.sh     # once: paste the BotFather token and the channel id
+journalctl -u candl-telegram -f                       # what it is doing
+sudo systemctl restart candl-telegram                 # after editing bot/config.json
+```
+
+The token and chat id live in `/etc/candl/telegram.env` (root-only). The service is capped at 450 MB of memory so it
+can never starve the recorders, and it only starts once that file exists. `update.sh` keeps it current when the bot's
+code changes; the recorders are not restarted for that.

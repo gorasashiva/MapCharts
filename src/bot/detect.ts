@@ -1,0 +1,234 @@
+// Turns the platform's own indicator models into Telegram alerts. Each detector takes CLOSED candles and a
+// `sinceTime` (bar time already handled) and returns an alert for every new signal after it, so a restart or a
+// slow poll never repeats or skips one. Pure: no network, no clock reads.
+
+import type { Candle } from '../core/types'
+import { computeEagleScalping, EAGLE_DEFAULTS, type EagleMode } from '../overlays/eagleScalpingModel.ts'
+import { computeSuperIndibot, SUPER_INDIBOT_DEFAULTS } from '../overlays/superIndibotModel.ts'
+import { computeFootprintSignals, FP_SETUP_LABEL, FP_SIGNAL_DEFAULTS, type FpBar, type FpSetup } from '../overlays/footprintSignalsModel.ts'
+import { computeHlBlocks, HL_BLOCKS_DEFAULTS } from '../overlays/hlBlocksModel.ts'
+import { barClose, captionBlock, captionEagle, captionFootprint, captionIndibot } from './format.ts'
+import { SYMBOL_INFO, TF_SECONDS, type Alert, type BotSymbol, type Scene, type SceneBox, type SceneLine } from './types.ts'
+
+/** Candles whose bar has fully closed at `now`. */
+export function closedOnly(candles: Candle[], tf: string, now: number): Candle[] {
+  const ms = (TF_SECONDS[tf] ?? 0) * 1000
+  return candles.filter((c) => c.time + ms <= now)
+}
+
+const WINDOW = 90
+
+function emptyScene(candles: Candle[], tf: string): Scene {
+  return { candles, tfLabel: tf, lines: [], boxes: [], markers: [], series: [], vlines: [] }
+}
+
+/** Entry / stop / targets as chart lines and the risk / reward shading used by the indicators. */
+function tradeLevels(plan: { side: 1 | -1; entry: number; stop: number; targets: number[] }, from: number, targetLabel: (i: number, n: number) => string): { lines: SceneLine[]; boxes: SceneBox[] } {
+  const lines: SceneLine[] = [
+    { price: plan.entry, label: 'Entry', tone: 'entry', from },
+    { price: plan.stop, label: 'SL', tone: 'stop', from },
+    ...plan.targets.map((t, i): SceneLine => ({ price: t, label: targetLabel(i, plan.targets.length), tone: 'target', from })),
+  ]
+  const far = plan.targets.length ? plan.targets[plan.targets.length - 1] : plan.entry
+  const boxes: SceneBox[] = [
+    { t0: from, t1: null, top: Math.max(plan.entry, plan.stop), bottom: Math.min(plan.entry, plan.stop), tone: 'stop' },
+    { t0: from, t1: null, top: Math.max(plan.entry, far), bottom: Math.min(plan.entry, far), tone: 'target' },
+  ]
+  return { lines, boxes }
+}
+
+// ---------------------------------------------------------------- SUPER INDIBOT ----------------------------------
+
+const BULL_RIBBON = ['#1573d4', '#3096ff', '#57abff', '#85c2ff', '#9bcdff', '#b3d9ff', '#c9e5ff', '#dfecfb']
+
+export function indibotAlerts(symbol: BotSymbol, tf: string, candles: Candle[], sinceTime: number): Alert[] {
+  const r = computeSuperIndibot(candles, SUPER_INDIBOT_DEFAULTS)
+  const tfSec = TF_SECONDS[tf]
+  const out: Alert[] = []
+  const last = candles.length - 1
+  for (const t of r.trades) {
+    const bar = candles[t.index]
+    if (!bar || bar.time <= sinceTime || !Number.isFinite(t.stop)) continue
+    const plan = { side: t.dir, entry: t.entry, stop: t.stop, targets: t.targets }
+    const start = Math.max(0, last - WINDOW + 1)
+    const win = candles.slice(start)
+    const scene = emptyScene(win, tf)
+    const bull = t.dir > 0
+    // the ribbon: the eight EMAs (blue shades when bullish, grey when bearish) and the slow 200 EMA
+    r.emas.forEach((vals, k) => scene.series.push({ name: `EMA ${SUPER_INDIBOT_DEFAULTS.emaLengths[k]}`, values: vals.slice(start), color: bull ? BULL_RIBBON[k] : '#8a94a6', width: k === 1 || k === 7 ? 2 : 1.2 }))
+    scene.series.push({ name: 'EMA 200', values: r.extraEma.slice(start), color: '#a35cff', width: 2 })
+    const lv = tradeLevels(plan, bar.time, (i, n) => (n > 1 ? `TP${i + 1}` : 'TP'))
+    scene.lines.push(...lv.lines)
+    scene.boxes.push(...lv.boxes)
+    scene.markers.push({ t: bar.time, price: bull ? bar.low : bar.high, text: bull ? 'BUY' : 'SELL', tone: bull ? 'long' : 'short', pos: bull ? 'below' : 'above' })
+    scene.highlightTime = bar.time
+    out.push({
+      key: `indibot|${symbol}|${tf}|${bar.time}`,
+      kind: 'indibot',
+      symbol,
+      tf,
+      time: bar.time,
+      side: t.dir,
+      headline: `${bull ? 'BUY' : 'SELL'} · SUPER INDIBOT`,
+      caption: captionIndibot({ symbol, tf, closedAt: barClose(bar.time, tfSec), plan }),
+      scene,
+    })
+  }
+  return out
+}
+
+// ---------------------------------------------------------------- EAGLE SCALPING ------------------------------
+
+export function eagleAlerts(symbol: BotSymbol, tf: string, candles: Candle[], mode: EagleMode, sinceTime: number, skipSpent: boolean): Alert[] {
+  const r = computeEagleScalping(candles, { ...EAGLE_DEFAULTS, mode })
+  const tfSec = TF_SECONDS[tf]
+  const last = candles.length - 1
+  const out: Alert[] = []
+  for (const s of r.signals) {
+    const conf = candles[s.confirmedAt]
+    const pivot = candles[s.index]
+    if (!conf || !pivot || conf.time <= sinceTime) continue
+    const after = candles.slice(s.index + 1)
+    const hitStop = after.some((c) => (s.dir > 0 ? c.low <= s.stop : c.high >= s.stop))
+    // Eagle confirms its pivot many bars late, so price has often run already: count the targets behind price
+    const reached = s.targets.filter((tp) => after.some((c) => (s.dir > 0 ? c.high >= tp : c.low <= tp))).length
+    // a stopped-out signal is dead; with skipSpent, one whose first target is gone is skipped too
+    if (hitStop || (skipSpent && reached > 0)) continue
+    const plan = { side: s.dir, entry: s.entry, stop: s.stop, targets: s.targets }
+    const risk = Math.abs(s.entry - s.stop)
+    const now = candles[last].close
+    const rNow = risk > 0 ? (s.dir * (now - s.entry)) / risk : 0
+    const start = Math.max(0, Math.min(s.index - 40, last - WINDOW + 1))
+    const scene = emptyScene(candles.slice(start), tf)
+    const lv = tradeLevels(plan, pivot.time, (i) => `TP${i + 1}`)
+    scene.lines.push(...lv.lines)
+    scene.boxes.push(...lv.boxes)
+    const buy = s.dir > 0
+    scene.markers.push({ t: pivot.time, price: buy ? pivot.low : pivot.high, text: buy ? 'BUY' : 'SELL', tone: buy ? 'long' : 'short', pos: buy ? 'below' : 'above' })
+    scene.vlines.push({ t: conf.time, label: 'pivot confirmed', tone: 'info' })
+    scene.highlightTime = pivot.time
+    out.push({
+      key: `eagle|${symbol}|${tf}|${mode}|${pivot.time}`,
+      kind: 'eagle',
+      symbol,
+      tf,
+      time: conf.time,
+      side: s.dir,
+      headline: `${buy ? 'BUY' : 'SELL'} · EAGLE SCALPING · ${mode} mode`,
+      caption: captionEagle({ symbol, tf, mode, confirmedAt: barClose(conf.time, tfSec), pivotTime: pivot.time, barsSincePivot: s.confirmedAt - s.index, plan, now, rNow, reached }),
+      scene,
+    })
+  }
+  return out
+}
+
+// ---------------------------------------------------------------- VOLUME FOOTPRINT ----------------------------
+
+export type Print = [timeMs: number, price: number, qtyBase: number, side: 1 | -1]
+
+/** Footprint bars (volume at price split by aggressor) from raw prints, closed bars only. */
+export function buildFpBars(prints: Print[], tf: string, rowSize: number, now: number): FpBar[] {
+  const ms = (TF_SECONDS[tf] ?? 0) * 1000
+  const bars: FpBar[] = []
+  let cur: FpBar | null = null
+  for (const [t, p, q, s] of prints) {
+    const open = Math.floor(t / ms) * ms
+    if (open + ms > now) break // bar still forming
+    if (!cur || cur.time !== open) {
+      cur = { time: open, open: p, high: p, low: p, close: p, rows: new Map() }
+      bars.push(cur)
+    }
+    if (p > cur.high) cur.high = p
+    if (p < cur.low) cur.low = p
+    cur.close = p
+    const row = Math.floor(p / rowSize)
+    const e = cur.rows.get(row) ?? [0, 0]
+    e[s > 0 ? 0 : 1] += q
+    cur.rows.set(row, e)
+  }
+  return bars
+}
+
+export function footprintAlerts(symbol: BotSymbol, tf: string, bars: FpBar[], sinceTime: number, setups?: Partial<Record<FpSetup, boolean>>): Alert[] {
+  if (bars.length < 40) return []
+  const rowSize = SYMBOL_INFO[symbol].rowSize
+  const tfSec = TF_SECONDS[tf]
+  const { trades, stats } = computeFootprintSignals(bars, rowSize, { setups: { ...FP_SIGNAL_DEFAULTS.setups, ...setups } })
+  const last = bars.length - 1
+  const out: Alert[] = []
+  for (const t of trades) {
+    // actionable only: waiting for its entry (next open / limit) or just filled
+    if (t.outcome !== 'pending' && t.outcome !== 'open') continue
+    const sig = bars[t.signalIndex]
+    const seenAt = bars[Math.min(last, Math.max(t.signalIndex, t.entryIndex))]
+    if (!sig || !seenAt || seenAt.time <= sinceTime) continue
+    const plan = { side: t.side, entry: t.entry, stop: t.stop, targets: [t.target] }
+    const start = Math.max(0, last - WINDOW + 1)
+    const win = bars.slice(start)
+    const scene = emptyScene(
+      win.map((b, k) => ({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close, volume: stats[start + k]?.vol ?? 0 })),
+      tf,
+    )
+    const buy = t.side > 0
+    const lv = tradeLevels(plan, sig.time, () => 'Target')
+    scene.lines.push(...lv.lines)
+    scene.boxes.push(...lv.boxes)
+    scene.boxes.push({ t0: sig.time, t1: null, top: t.zone[1], bottom: t.zone[0], tone: 'info', label: t.setup === 'stack' ? 'stack' : 'signal bar' })
+    scene.markers.push({ t: sig.time, price: buy ? sig.low : sig.high, text: buy ? 'BUY' : 'SELL', tone: buy ? 'long' : 'short', pos: buy ? 'below' : 'above' })
+    scene.deltas = win.map((_, k) => stats[start + k]?.delta ?? 0)
+    scene.highlightTime = sig.time
+    scene.ladder = {
+      title: `Signal bar footprint · ${new Date(sig.time).toISOString().slice(11, 16)}Z`,
+      rows: [...sig.rows.entries()].map(([row, [buyVol, sellVol]]) => ({ price: (row + 0.5) * rowSize, buy: buyVol, sell: sellVol })),
+    }
+    out.push({
+      key: `footprint|${symbol}|${tf}|${t.setup}|${sig.time}`,
+      kind: 'footprint',
+      symbol,
+      tf,
+      time: seenAt.time,
+      side: t.side,
+      headline: `${buy ? 'BUY' : 'SELL'} · FOOTPRINT ${FP_SETUP_LABEL[t.setup].toUpperCase()}`,
+      caption: captionFootprint({ symbol, tf, closedAt: barClose(sig.time, tfSec), setupLabel: FP_SETUP_LABEL[t.setup], why: t.why, plan, limit: t.setup === 'stack', zone: t.zone }),
+      scene,
+    })
+  }
+  return out
+}
+
+// ---------------------------------------------------------------- 1H / 4H BLOCKS ------------------------------
+
+/** New 1H/4H high / low confluence zones. `candles` are on the block timeframe (1h) and include the forming bar. */
+export function blockAlerts(symbol: BotSymbol, tf: string, candles: Candle[], sinceTime: number): Alert[] {
+  const tfSec = TF_SECONDS[tf]
+  const r = computeHlBlocks(candles, HL_BLOCKS_DEFAULTS, tfSec)
+  if (r.error || !candles.length) return []
+  const last = candles.length - 1
+  const price = candles[last].close
+  const active = r.zones.filter((z) => z.right === null)
+  const out: Alert[] = []
+  for (const z of r.zones) {
+    if (z.time <= sinceTime) continue
+    const otherZ = active.filter((a) => a.side !== z.side).sort((a, b) => b.time - a.time)[0]
+    const start = Math.max(0, last - 72 + 1)
+    const scene = emptyScene(candles.slice(start), tf)
+    const res = z.side === 'high'
+    scene.boxes.push({ t0: z.left, t1: null, top: z.top, bottom: z.bottom, tone: res ? 'short' : 'long', label: res ? 'NEW 1H/4H HIGH BLOCK' : 'NEW 1H/4H LOW BLOCK' })
+    if (otherZ) scene.boxes.push({ t0: otherZ.left, t1: null, top: otherZ.top, bottom: otherZ.bottom, tone: otherZ.side === 'high' ? 'short' : 'long', label: otherZ.side === 'high' ? '1H/4H high block' : '1H/4H low block', faint: true })
+    scene.lines.push({ price: z.lowTfLevel, label: `1H ${res ? 'high' : 'low'}`, tone: 'info', from: z.left, dashed: true }, { price: z.highTfLevel, label: `4H ${res ? 'high' : 'low'}`, tone: 'info', from: z.left, dashed: true })
+    scene.vlines.push({ t: z.left, label: '4H candle', tone: 'neutral' })
+    scene.highlightTime = z.time
+    out.push({
+      key: `block|${symbol}|${tf}|${z.side}|${z.time}`,
+      kind: 'block',
+      symbol,
+      tf,
+      time: z.time,
+      side: 0,
+      headline: res ? 'NEW 1H/4H HIGH BLOCK · RESISTANCE' : 'NEW 1H/4H LOW BLOCK · SUPPORT',
+      caption: captionBlock({ symbol, tf, side: z.side, formedAt: z.time, top: z.top, bottom: z.bottom, lowTfLevel: z.lowTfLevel, highTfLevel: z.highTfLevel, price, other: otherZ ? { side: otherZ.side, top: otherZ.top, bottom: otherZ.bottom } : undefined }),
+      scene,
+    })
+  }
+  return out
+}

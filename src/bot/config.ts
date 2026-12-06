@@ -1,0 +1,73 @@
+// Reads and checks the bot's config (bot/config.json), so a typo fails loudly at start-up instead of silently
+// watching the wrong thing. Only gold, BTC and ETH are accepted: the bot is deliberately limited to those three.
+
+import { DEFAULT_CONFIG, BOT_SYMBOLS, TF_SECONDS, type BotConfig, type BotSymbol } from './types.ts'
+
+const MODES = ['Aggressive', 'Scalping', 'Day', 'Swing', 'Lazy'] as const
+const SETUPS = ['stack', 'absorb', 'trap', 'diverge'] as const
+
+const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x)
+
+/** Accept a user's partial config on top of the defaults; throw a clear message when something is not allowed. */
+export function parseConfig(input: unknown): BotConfig {
+  if (input === undefined || input === null) return structuredClone(DEFAULT_CONFIG)
+  if (!isObj(input)) throw new Error('config must be a JSON object')
+  const c = structuredClone(DEFAULT_CONFIG)
+
+  if (input.symbols !== undefined) {
+    if (!Array.isArray(input.symbols) || !input.symbols.length) throw new Error('symbols must be a non-empty list')
+    for (const s of input.symbols) if (!BOT_SYMBOLS.includes(s as BotSymbol)) throw new Error(`symbol "${String(s)}" is not allowed: the bot only covers ${BOT_SYMBOLS.join(', ')}`)
+    c.symbols = [...new Set(input.symbols as BotSymbol[])]
+  }
+  if (input.pollSec !== undefined) {
+    const n = Number(input.pollSec)
+    if (!(n >= 10 && n <= 600)) throw new Error('pollSec must be between 10 and 600')
+    c.pollSec = n
+  }
+  const tf = (v: unknown, where: string): string => {
+    if (typeof v !== 'string' || !(v in TF_SECONDS)) throw new Error(`${where}: timeframe "${String(v)}" is not one of ${Object.keys(TF_SECONDS).join(', ')}`)
+    return v
+  }
+  const list = (v: unknown, where: string): Record<string, unknown>[] => {
+    if (!Array.isArray(v)) throw new Error(`${where} must be a list`)
+    return v.map((e) => {
+      if (!isObj(e)) throw new Error(`${where}: each entry must be an object`)
+      return e
+    })
+  }
+  if (input.eagle !== undefined) {
+    c.eagle = list(input.eagle, 'eagle').map((e) => {
+      if (!MODES.includes(e.mode as (typeof MODES)[number])) throw new Error(`eagle: mode "${String(e.mode)}" is not one of ${MODES.join(', ')}`)
+      return { tf: tf(e.tf, 'eagle'), mode: e.mode as (typeof MODES)[number] }
+    })
+  }
+  if (input.indibot !== undefined) c.indibot = list(input.indibot, 'indibot').map((e) => ({ tf: tf(e.tf, 'indibot') }))
+  if (input.footprint !== undefined) {
+    c.footprint = list(input.footprint, 'footprint').map((e) => {
+      const setups: Partial<Record<(typeof SETUPS)[number], boolean>> = {}
+      if (e.setups !== undefined) {
+        if (!isObj(e.setups)) throw new Error('footprint: setups must be an object like {"absorb": true}')
+        for (const [k, v] of Object.entries(e.setups)) {
+          if (!SETUPS.includes(k as (typeof SETUPS)[number])) throw new Error(`footprint: unknown setup "${k}" (use ${SETUPS.join(', ')})`)
+          setups[k as (typeof SETUPS)[number]] = Boolean(v)
+        }
+      }
+      return { tf: tf(e.tf, 'footprint'), ...(e.setups !== undefined ? { setups } : {}) }
+    })
+  }
+  if (input.blocks !== undefined) {
+    if (input.blocks === null) c.blocks = null
+    else if (isObj(input.blocks)) {
+      const t = tf(input.blocks.tf, 'blocks')
+      if (TF_SECONDS[t] > 3600) throw new Error('blocks: the chart timeframe must be 1h or lower (the blocks are 1H / 4H)')
+      c.blocks = { tf: t }
+    } else throw new Error('blocks must be null or {"tf": "1h"}')
+  }
+  if (input.eagleSkipSpent !== undefined) c.eagleSkipSpent = Boolean(input.eagleSkipSpent)
+  return c
+}
+
+/** Number of watchers a config will run (symbols × watcher entries), for the start-up message. */
+export function countWatchers(c: BotConfig): number {
+  return c.symbols.length * (c.eagle.length + c.indibot.length + c.footprint.length + (c.blocks ? 1 : 0))
+}

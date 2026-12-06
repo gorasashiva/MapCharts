@@ -1,0 +1,294 @@
+#!/usr/bin/env node
+// CandL Telegram signal bot — gold, BTC and ETH only.
+//
+// Watches the platform's own indicators on closed bars and posts each new signal to a private Telegram channel
+// as a chart image plus a short, structured caption:
+//   • Eagle Scalping      confirmed swing pivots (by mode and timeframe) with entry, ATR stop and five targets
+//   • SUPER INDIBOT       EMA 11/34 crossover BUY / SELL with ATR stop and take-profits
+//   • Volume Footprint    absorption / trapped-trader BUY / SELL setups from the recorded trade tape
+//   • 1H/4H blocks        newly formed high / low confluence zones
+//
+//   node bot/telegramBot.mjs                      run forever (the systemd service)
+//   node bot/telegramBot.mjs --dry-run --once     evaluate once, write PNG + caption files to bot/out/, send nothing
+//   node bot/telegramBot.mjs --dry-run --once --asof 2026-11-18T10:00:00Z --lookback-hours 24
+//                                                  replay a past moment and show what the last day would have sent
+//   node bot/telegramBot.mjs --test               send one test message to the channel and exit
+//
+// Env (the service reads /etc/candl/telegram.env):
+//   TELEGRAM_BOT_TOKEN   from @BotFather        TELEGRAM_CHAT_ID   the channel id (e.g. -1001234567890)
+//   TAPE_URL             default http://127.0.0.1:8787 (the tape recorder, for footprint data)
+//   BOT_STATE            default /var/lib/candl/telegram/state.json
+// Options: --config <file>  --state <file>  --tape-dir <dir> (read prints from files instead of TAPE_URL)
+//
+// The token is never printed; every error message is scrubbed before it is logged.
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
+import { gunzipSync } from 'node:zlib'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
+import { blockAlerts, buildFpBars, closedOnly, eagleAlerts, footprintAlerts, indibotAlerts } from '../src/bot/detect.ts'
+import { drawScene, IMAGE_H, IMAGE_W } from '../src/bot/chartDraw.ts'
+import { countWatchers, parseConfig } from '../src/bot/config.ts'
+import { barClose, captionOnline, fmtTime } from '../src/bot/format.ts'
+import { emptyState, getSince, hasSent, markSent, parseState, prune, setSince } from '../src/bot/state.ts'
+import { redact, sendMessage, sendPhoto } from '../src/bot/telegram.ts'
+import { SYMBOL_INFO, TF_SECONDS } from '../src/bot/types.ts'
+
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+const REST = 'https://api.india.delta.exchange'
+
+// ---------------------------------------------------------------- arguments ----------------------------------
+const argv = process.argv.slice(2)
+const flag = (n) => argv.includes(`--${n}`)
+const opt = (n, d) => {
+  const i = argv.indexOf(`--${n}`)
+  return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : d
+}
+const DRY = flag('dry-run')
+const ONCE = flag('once')
+const TEST = flag('test')
+const ASOF = opt('asof', null)
+const LOOKBACK_MS = Number(opt('lookback-hours', '0')) * 3600 * 1000
+const OUT_DIR = path.join(HERE, 'out')
+const TAPE_URL = process.env.TAPE_URL ?? 'http://127.0.0.1:8787'
+const TAPE_DIR = opt('tape-dir', null)
+const TOKEN = process.env.TELEGRAM_BOT_TOKEN ?? ''
+const CHAT = process.env.TELEGRAM_CHAT_ID ?? ''
+const creds = { token: TOKEN, chatId: CHAT }
+const STATE_FILE = opt('state', process.env.BOT_STATE ?? (DRY ? path.join(OUT_DIR, 'state-dryrun.json') : '/var/lib/candl/telegram/state.json'))
+
+const log = (...a) => console.log(new Date().toISOString(), ...a.map((x) => redact(String(x), TOKEN)))
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+if (ASOF && !DRY) {
+  console.error('--asof replays history, so it only works together with --dry-run (it never sends to Telegram).')
+  process.exit(2)
+}
+if (!DRY && (!TOKEN || !CHAT)) {
+  console.error('TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are not set. Run deploy/aws-ec2/telegram-setup.sh, or use --dry-run.')
+  process.exit(2)
+}
+
+// ---------------------------------------------------------------- config, fonts, state --------------------------
+const configPath = opt('config', path.join(HERE, 'config.json'))
+const config = parseConfig(existsSync(configPath) ? JSON.parse(readFileSync(configPath, 'utf8')) : undefined)
+
+for (const [file, family] of [['DejaVuSans.ttf', 'DejaVu Sans'], ['DejaVuSans-Bold.ttf', 'DejaVu Sans'], ['DejaVuSansMono.ttf', 'DejaVu Sans Mono'], ['DejaVuSansMono-Bold.ttf', 'DejaVu Sans Mono']]) {
+  GlobalFonts.registerFromPath(path.join(HERE, 'fonts', file), family)
+}
+
+let state = emptyState()
+try {
+  state = parseState(existsSync(STATE_FILE) ? readFileSync(STATE_FILE, 'utf8') : null)
+} catch {
+  /* unreadable: start fresh */
+}
+function saveState() {
+  mkdirSync(path.dirname(STATE_FILE), { recursive: true })
+  const tmp = `${STATE_FILE}.tmp`
+  writeFileSync(tmp, JSON.stringify(state))
+  renameSync(tmp, STATE_FILE)
+}
+
+// ---------------------------------------------------------------- data -----------------------------------------
+async function getJson(url, tries = 4) {
+  for (let attempt = 0; attempt < tries; attempt++) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(25_000) })
+      if (res.status === 429) {
+        await sleep(2000 * (attempt + 1))
+        continue
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      return await res.json()
+    } catch (err) {
+      if (attempt === tries - 1) throw err
+      await sleep(1500 * (attempt + 1))
+    }
+  }
+  throw new Error('no response')
+}
+
+/** Delta candles for `bars` bars ending at `endMs`, oldest first. */
+async function fetchCandles(symbol, tf, bars, endMs) {
+  const end = Math.floor(endMs / 1000)
+  const start = end - bars * TF_SECONDS[tf]
+  const params = new URLSearchParams({ resolution: tf, symbol, start: String(start), end: String(end) })
+  const json = await getJson(`${REST}/v2/history/candles?${params}`)
+  return (json.result ?? [])
+    .map((r) => ({ time: r.time * 1000, open: r.open, high: r.high, low: r.low, close: r.close, volume: r.volume ?? 0 }))
+    .sort((a, b) => a.time - b.time)
+}
+
+/** Raw prints [timeMs, price, qtyBase, side] in [from, to]: from the recorder, or from tape files in dry-run. */
+async function loadPrints(symbol, fromMs, toMs) {
+  if (TAPE_DIR) {
+    const out = []
+    const dir = path.join(TAPE_DIR, symbol)
+    const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10)
+    const files = existsSync(dir) ? readdirSync(dir).filter((f) => /^\d{4}-\d\d-\d\d\.ndjson(\.gz)?$/.test(f)).sort() : []
+    for (const f of files) {
+      const day = f.slice(0, 10)
+      if (day < dayOf(fromMs) || day > dayOf(toMs)) continue
+      const buf = readFileSync(path.join(dir, f))
+      for (const line of (f.endsWith('.gz') ? gunzipSync(buf) : buf).toString('utf8').split('\n')) {
+        if (line.length < 5) continue
+        try {
+          const [us, p, q, s] = JSON.parse(line)
+          const t = us / 1000
+          if (t >= fromMs && t <= toMs) out.push([t, p, q, s > 0 ? 1 : -1])
+        } catch {
+          /* cut-off last line */
+        }
+      }
+    }
+    return out.sort((a, b) => a[0] - b[0])
+  }
+  const json = await getJson(`${TAPE_URL}/tape/trades?symbol=${symbol}&from=${Math.floor(fromMs)}&to=${Math.floor(toMs)}`)
+  return json.prints ?? []
+}
+
+// ---------------------------------------------------------------- rendering + sending ---------------------------
+function render(alert) {
+  const canvas = createCanvas(IMAGE_W, IMAGE_H)
+  const ctx = canvas.getContext('2d')
+  drawScene(ctx, IMAGE_W, IMAGE_H, alert.scene, { alert, timeLabel: fmtTime(barClose(alert.time, TF_SECONDS[alert.tf])) })
+  return canvas.toBuffer('image/png')
+}
+
+const safeName = (k) => k.replace(/[^a-zA-Z0-9._-]+/g, '_')
+
+let lastSend = 0
+async function deliver(alert) {
+  const png = render(alert)
+  if (DRY) {
+    mkdirSync(OUT_DIR, { recursive: true })
+    const base = path.join(OUT_DIR, safeName(alert.key))
+    writeFileSync(`${base}.png`, png)
+    writeFileSync(`${base}.txt`, alert.caption)
+    log(`[dry-run] ${alert.key}  →  ${path.relative(process.cwd(), base)}.png`)
+    return true
+  }
+  // stay well inside Telegram's per-chat rate limit
+  const wait = 1300 - (Date.now() - lastSend)
+  if (wait > 0) await sleep(wait)
+  const res = await sendPhoto(creds, png, alert.caption)
+  lastSend = Date.now()
+  if (!res.ok) {
+    log(`send failed for ${alert.key}: ${res.description ?? res.status}`)
+    return false
+  }
+  log(`sent ${alert.key}`)
+  return true
+}
+
+// ---------------------------------------------------------------- watchers --------------------------------------
+const watchers = []
+for (const symbol of config.symbols) {
+  for (const e of config.eagle) watchers.push({ kind: 'eagle', symbol, tf: e.tf, mode: e.mode, id: `eagle|${symbol}|${e.tf}|${e.mode}` })
+  for (const e of config.indibot) watchers.push({ kind: 'indibot', symbol, tf: e.tf, id: `indibot|${symbol}|${e.tf}` })
+  for (const e of config.footprint) watchers.push({ kind: 'footprint', symbol, tf: e.tf, setups: e.setups, id: `footprint|${symbol}|${e.tf}` })
+  if (config.blocks) watchers.push({ kind: 'block', symbol, tf: config.blocks.tf, id: `block|${symbol}|${config.blocks.tf}` })
+}
+
+const lastTrigger = new Map()
+const BAR_LOOKBACK = 720
+
+async function runWatcher(w, now, shared) {
+  const tfMs = TF_SECONDS[w.tf] * 1000
+  let alerts = []
+  let barTime // newest bar time handled by this run
+  if (w.kind === 'footprint') {
+    const bars = Math.min(200, Math.floor((47 * 3600 * 1000) / tfMs))
+    const to = Math.floor(now / tfMs) * tfMs
+    const prints = await loadPrints(w.symbol, to - bars * tfMs, now)
+    const fp = buildFpBars(prints, w.tf, SYMBOL_INFO[w.symbol].rowSize, now)
+    if (!fp.length) return []
+    barTime = fp[fp.length - 1].time
+    const since = getSince(state, w.id) ?? (LOOKBACK_MS > 0 ? barTime - LOOKBACK_MS : barTime)
+    alerts = footprintAlerts(w.symbol, w.tf, fp, since, w.setups)
+  } else {
+    const key = `${w.symbol}|${w.tf}`
+    if (!shared.has(key)) shared.set(key, await fetchCandles(w.symbol, w.tf, BAR_LOOKBACK, now))
+    const candles = shared.get(key)
+    if (!candles.length) return []
+    if (w.kind === 'block') {
+      barTime = candles[candles.length - 1].time
+      const since = getSince(state, w.id) ?? (LOOKBACK_MS > 0 ? barTime - LOOKBACK_MS : barTime)
+      alerts = blockAlerts(w.symbol, w.tf, candles, since)
+    } else {
+      const closed = closedOnly(candles, w.tf, now)
+      if (!closed.length) return []
+      barTime = closed[closed.length - 1].time
+      const since = getSince(state, w.id) ?? (LOOKBACK_MS > 0 ? barTime - LOOKBACK_MS : barTime)
+      alerts = w.kind === 'indibot' ? indibotAlerts(w.symbol, w.tf, closed, since) : eagleAlerts(w.symbol, w.tf, closed, w.mode, since, config.eagleSkipSpent)
+    }
+  }
+  setSince(state, w.id, barTime)
+  return alerts
+}
+
+async function cycle(now) {
+  const shared = new Map()
+  const pending = []
+  for (const w of watchers) {
+    const tfMs = TF_SECONDS[w.tf] * 1000
+    // evaluate a few seconds after each bar boundary, once per boundary
+    const trigger = Math.floor((now - 4000) / tfMs)
+    if (!ONCE && lastTrigger.get(w.id) === trigger) continue
+    lastTrigger.set(w.id, trigger)
+    try {
+      pending.push(...(await runWatcher(w, now, shared)))
+    } catch (err) {
+      log(`watcher ${w.id} failed: ${err?.message ?? err}`)
+    }
+  }
+  pending.sort((a, b) => a.time - b.time)
+  for (const a of pending) {
+    if (hasSent(state, a.key)) continue
+    if (await deliver(a)) markSent(state, a.key, now)
+    saveState()
+  }
+  prune(state, now)
+  saveState()
+  return pending.length
+}
+
+// ---------------------------------------------------------------- main -----------------------------------------
+async function main() {
+  if (TEST) {
+    const res = await sendMessage(creds, '✅ <b>CandL signal bot</b> — test message. If you can read this, Telegram is connected.')
+    log(res.ok ? 'test message sent' : `test failed: ${res.description ?? res.status}`)
+    process.exit(res.ok ? 0 : 1)
+  }
+  log(`bot starting: ${config.symbols.join(', ')} · ${watchers.length} watchers${DRY ? ' · DRY RUN (nothing is sent)' : ''}${ASOF ? ` · as of ${ASOF}` : ''}`)
+  if (!DRY && !hasSent(state, '__online__')) {
+    const r = await sendMessage(creds, captionOnline(config.symbols, countWatchers(config)))
+    if (r.ok) {
+      markSent(state, '__online__', Date.now())
+      saveState()
+    } else log(`could not post the start-up message: ${r.description ?? r.status}`)
+  }
+  if (ONCE) {
+    const n = await cycle(ASOF ? Date.parse(ASOF) : Date.now())
+    log(`done: ${n} alert${n === 1 ? '' : 's'} found`)
+    return
+  }
+  let stop = false
+  for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { stop = true })
+  while (!stop) {
+    try {
+      await cycle(Date.now())
+    } catch (err) {
+      log(`cycle failed: ${err?.message ?? err}`)
+    }
+    for (let i = 0; i < config.pollSec && !stop; i++) await sleep(1000)
+  }
+  saveState()
+  log('bot stopped')
+}
+
+main().catch((err) => {
+  console.error(redact(String(err?.stack ?? err), TOKEN))
+  process.exit(1)
+})

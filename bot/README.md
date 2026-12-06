@@ -1,0 +1,82 @@
+# CandL Telegram signal bot
+
+Posts signals for **gold (XAUT), BTC and ETH only** to a **private** Telegram channel, each as a chart image plus a
+short caption with the entry, stop and targets. It reads the same indicator code the chart uses, so what it posts is
+what you would see on the chart.
+
+| Alert | Source | What the post shows |
+|---|---|---|
+| 🦅 Eagle Scalping | confirmed swing pivots, per mode and timeframe | BUY / SELL, entry (pivot close), ATR stop, TP1–TP5, and whether price already ran past them |
+| 🤖 SUPER INDIBOT | EMA 11 / EMA 34 crossover | BUY / SELL at the bar close, ATR stop, TP1–TP4 |
+| 👣 Volume Footprint | absorption / trapped-trader setups from the recorded trade tape | BUY / SELL, entry, stop, target, the signal bar's footprint ladder and delta strip |
+| 🧱 1H/4H blocks | high / low confluence zones | the newly formed support or resistance zone, the two aligned levels, the nearest block on the other side |
+
+## One-time setup
+
+1. In Telegram, message **@BotFather** → `/newbot` → pick a name → copy the **token** (looks like `123456:ABC…`).
+2. Create a **private channel**, then *Administrators → Add administrator → your bot* (it needs to post).
+3. Get the channel id: post any message in the channel, then open
+   `https://api.telegram.org/bot<TOKEN>/getUpdates` in a browser. Look for `"chat":{"id":-100…}`. That number
+   (including the `-100`) is the chat id.
+4. On the instance, from the repo folder: `./deploy/aws-ec2/telegram-setup.sh` and paste the token and chat id when
+   asked. It stores them in `/etc/candl/telegram.env` (root-only), installs the bot and starts it. You should get a
+   "CandL signal bot online" message within a minute.
+
+The token is only ever read from that file. It is never printed, logged or committed.
+
+## Choosing what it watches
+
+Copy `bot/config.example.json` to `bot/config.json` and edit it (the file is git-ignored). Then
+`sudo systemctl restart candl-telegram`.
+
+```json
+{
+  "symbols": ["XAUTUSD", "BTCUSD", "ETHUSD"],
+  "pollSec": 30,
+  "eagle":     [{ "tf": "15m", "mode": "Scalping" }, { "tf": "1h", "mode": "Day" }],
+  "indibot":   [{ "tf": "15m" }, { "tf": "1h" }],
+  "footprint": [{ "tf": "5m" }, { "tf": "15m" }],
+  "blocks":    { "tf": "1h" },
+  "eagleSkipSpent": false
+}
+```
+
+* `symbols` can only list `XAUTUSD`, `BTCUSD`, `ETHUSD`. Anything else is rejected at start-up.
+* `eagle` modes: `Aggressive`, `Scalping`, `Day`, `Swing`, `Lazy` (the indicator's own settings). Timeframes: `1m 3m 5m 15m 30m 1h 2h 4h`.
+* `footprint` setups default to the two the study kept: `absorb` and `trap`. Add `"setups": {"stack": true, "diverge": true}` to turn the others on.
+* **How chatty it is.** On gold, 5-minute watchers fire about 50 (SUPER INDIBOT) and 78 (Eagle Aggressive) times a
+  week, so they are off by default. Add `{"tf":"5m"}` to `indibot` or `{"tf":"5m","mode":"Aggressive"}` to `eagle` if you want them.
+* **Eagle is a lagging indicator.** It confirms a pivot only after half its window has passed (30 bars in Scalping
+  mode), so price has usually moved already: on 15m gold, TP1 was already reached in about 64% of signals at the moment
+  they confirmed. Each Eagle post says **Fresh** (no target reached yet) or **Late** (some already behind price).
+  Set `"eagleSkipSpent": true` to post only the Fresh ones.
+
+## Testing without Telegram
+
+```sh
+node bot/telegramBot.mjs --dry-run --once
+```
+Evaluates once and writes the images and captions to `bot/out/` instead of sending. To replay the past:
+
+```sh
+node bot/telegramBot.mjs --dry-run --once --asof 2026-11-18T10:00:00Z --lookback-hours 24 --tape-dir server-data/<export>/tape
+```
+
+`node bot/telegramBot.mjs --test` sends a single test message to the channel (needs the token and chat id in the environment).
+
+## Operating it
+
+```sh
+systemctl status candl-telegram          # is it running
+journalctl -u candl-telegram -f          # what it is doing
+sudo systemctl restart candl-telegram    # after editing bot/config.json
+```
+* It remembers what it already sent in `/var/lib/candl/telegram/state.json`, so a restart never repeats a signal.
+* On the very first start it posts nothing from the past: it only reports signals that form after it started.
+* The service is capped at 450 MB of memory so it can never starve the recorders.
+
+## Notes and limits
+
+* These are the indicators' signals, not advice. Nothing here has been shown to be profitable after costs; use the
+  stop and targets as the indicators define them, and size your own risk.
+* Footprint alerts need the tape recorder (`candl-tape`) running on the same machine.

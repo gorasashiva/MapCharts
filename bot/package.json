@@ -1,0 +1,15 @@
+{
+  "name": "candl-telegram-bot",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Telegram signal bot for CandL (gold, BTC, ETH): Eagle Scalping, SUPER INDIBOT, Volume Footprint and 1H/4H block alerts with chart images.",
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "start": "node telegramBot.mjs",
+    "dry-run": "node telegramBot.mjs --dry-run --once"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "1.2.1"
+  }
+}

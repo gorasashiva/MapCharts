@@ -1,0 +1,30 @@
+# Telegram signal bot (bot/telegramBot.mjs): Eagle Scalping, SUPER INDIBOT, Volume Footprint and 1H/4H block
+# signals for gold, BTC and ETH, posted as chart images to a private channel.
+# Installed by telegram-setup.sh, which fills in CANDL_USER and CANDL_REPO. It only starts once
+# /etc/candl/telegram.env (the bot token and chat id) exists.
+[Unit]
+Description=Candl Telegram signal bot (gold, BTC, ETH)
+After=network-online.target candl-tape.service
+Wants=network-online.target
+ConditionPathExists=/etc/candl/telegram.env
+
+[Service]
+User=CANDL_USER
+WorkingDirectory=CANDL_REPO
+EnvironmentFile=/etc/candl/telegram.env
+Environment=BOT_STATE=/var/lib/candl/telegram/state.json
+Environment=TAPE_URL=http://127.0.0.1:8787
+ExecStart=/usr/bin/env node bot/telegramBot.mjs
+Restart=always
+RestartSec=20
+# the instance is small and shared with the recorders: the bot may use at most this much memory
+MemoryMax=450M
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=/var/lib/candl/telegram
+
+[Install]
+WantedBy=multi-user.target

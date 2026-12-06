@@ -53,4 +53,29 @@ else
   echo "Recorders and config unchanged; left running."
   "$script_dir/status.sh"
 fi
+
+# Telegram signal bot: only when telegram-setup.sh has installed it. Its own small dependency set is refreshed
+# when its lockfile changed, and it is restarted only when its code or unit changed (the recorders are untouched).
+bot_unit=/etc/systemd/system/candl-telegram.service
+if [[ -f "$bot_unit" ]]; then
+  bot_hash="$(shasum -a 256 bot/package-lock.json | cut -d' ' -f1)"
+  if [[ ! -d bot/node_modules/@napi-rs || "$(cat bot/node_modules/.candl-lock-hash 2>/dev/null)" != "$bot_hash" ]]; then
+    echo "== installing the bot's dependencies"
+    (cd bot && npm ci --omit=dev --no-audit --no-fund) && echo "$bot_hash" > bot/node_modules/.candl-lock-hash
+  fi
+  bot_unit_new="$(sed -e "s#CANDL_USER#$USER#g" -e "s#CANDL_REPO#$repo#g" "$script_dir/candl-telegram.service")"
+  restart_bot=false
+  if [[ "$bot_unit_new" != "$(cat "$bot_unit")" ]]; then
+    printf '%s\n' "$bot_unit_new" | sudo tee "$bot_unit" >/dev/null
+    sudo systemctl daemon-reload
+    restart_bot=true
+  fi
+  if changed bot/telegramBot.mjs bot/package-lock.json bot/fonts src/bot src/overlays/eagleScalpingModel.ts src/overlays/superIndibotModel.ts src/overlays/footprintSignalsModel.ts src/overlays/hlBlocksModel.ts; then
+    restart_bot=true
+  fi
+  if $restart_bot; then
+    echo "== signal bot code or unit changed: restarting candl-telegram"
+    sudo systemctl restart candl-telegram
+  fi
+fi
 git rev-parse HEAD > "$deployed_file"
