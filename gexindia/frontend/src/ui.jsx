@@ -3,6 +3,9 @@ import { dte, expLong, expShort, hhmm } from './lib.js'
 
 const sv = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round' }
 export const Icon = {
+  scale: (
+    <svg viewBox="0 0 24 24" {...sv}><path d="M12 4v16M8 20h8M4 8l16-0" /><path d="M4 8l-2 6a3 3 0 0 0 4 0zM20 8l-2 6a3 3 0 0 0 4 0z" /></svg>
+  ),
   dashboard: (
     <svg viewBox="0 0 24 24" {...sv}><rect x="3" y="3" width="7.5" height="9" rx="1.5" /><rect x="13.5" y="3" width="7.5" height="5" rx="1.5" /><rect x="13.5" y="11" width="7.5" height="10" rx="1.5" /><rect x="3" y="15" width="7.5" height="6" rx="1.5" /></svg>
   ),

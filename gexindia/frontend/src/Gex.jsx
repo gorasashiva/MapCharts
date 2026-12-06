@@ -1,3 +1,4 @@
+import { Scale } from './Scale.jsx'
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { api, dayLong, expLong, hhmm, usd, levelsText, num, signed, visibleStrikes } from './lib.js'
 import { ExpiryNav, Flash, Icon, LineChart } from './ui.jsx'
@@ -365,6 +366,7 @@ export default function GexPage(props) {
         </div>
         <div className="right"><button className="btn" onClick={copy}>{Icon.copy}{copied ? 'Copied' : 'Copy levels'}</button></div>
       </div>
+      <Scale board={props.board} compact />
       {tab === 'Graph' && <GexGraph {...props} />}
       {tab === 'Chain' && <GexChain {...props} />}
       {tab === 'Compare' && <Compare {...props} />}

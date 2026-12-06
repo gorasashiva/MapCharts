@@ -112,7 +112,7 @@ class Engine:
         lock = self.locks.setdefault(key, asyncio.Lock())
         async with lock:
             b = self.boards.get(key)
-            max_age = 20
+            max_age = 6
             if not b or time.time() - b["ts"] > max_age:
                 try:
                     b = await self.refresh(symbol, expiry)
@@ -129,12 +129,12 @@ class Engine:
     async def candles(self, symbol: str, interval: int) -> list[dict]:
         key = (symbol, interval)
         hit = self.candle_cache.get(key)
-        if hit and time.time() - hit[0] < 20:
+        if hit and time.time() - hit[0] < 4:
             return hit[1]
         # one in-flight fetch per (coin, interval); concurrent callers share it
         async with self.locks.setdefault(("candles", symbol, interval), asyncio.Lock()):
             hit = self.candle_cache.get(key)
-            if hit and time.time() - hit[0] < 20:
+            if hit and time.time() - hit[0] < 4:
                 return hit[1]
             try:
                 data = await self.client.intraday(symbol, interval)
@@ -225,6 +225,13 @@ class Engine:
         sampled = session[::step]
         if session and sampled[-1] is not session[-1]:
             sampled.append(session[-1])
+        if not replay and (not sampled or sampled[-1]["ts"] < now_ts):
+            # the stored session has one point a minute; end it on the live board so the lines move with every refresh
+            t = b["totals"]
+            sampled.append({"ts": now_ts, "spot": spot, "call_gex": t["call_gex"], "put_gex": t["put_gex"],
+                            "net_gex": t["net_gex"], "hvl": b["levels"]["hvl"],
+                            "cr": lv["call_resistance"]["strike"] if lv.get("call_resistance") else None,
+                            "ps": lv["put_support"]["strike"] if lv.get("put_support") else None})
         out.update(
             strikes=strikes,
             levels=lv,
@@ -314,11 +321,11 @@ class Engine:
         key = (symbol, interval, day)
         hit = self.candle_cache.get(key)
         today = datetime.now(IST).date().isoformat()
-        if hit and (day < today or time.time() - hit[0] < 20):
+        if hit and (day < today or time.time() - hit[0] < 4):
             return hit[1]
         async with self.locks.setdefault(("dcandles",) + key, asyncio.Lock()):
             hit = self.candle_cache.get(key)
-            if hit and (day < today or time.time() - hit[0] < 20):
+            if hit and (day < today or time.time() - hit[0] < 4):
                 return hit[1]
             data = await self.client.intraday(symbol, interval, day=day, tz=IST)
             self.candle_cache[key] = (time.time(), data)

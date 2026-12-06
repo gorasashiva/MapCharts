@@ -6,12 +6,13 @@ import Dashboard from './Dashboard.jsx'
 import GexPage from './Gex.jsx'
 import ChartPage from './ChartPage.jsx'
 import { Calculator, Integrations } from './Tools.jsx'
+import { ScalePage } from './Scale.jsx'
 
 const NAV = [
   ['MARKET', [['dashboard', 'Dashboard', Icon.dashboard], ['gex', 'GEX', Icon.gex], ['chart', 'Chart', Icon.chart]]],
-  ['TOOLS', [['calculator', 'Calculator', Icon.calc], ['integrations', 'Integrations', Icon.plug]]],
+  ['TOOLS', [['scale', 'Scale', Icon.scale], ['calculator', 'Calculator', Icon.calc], ['integrations', 'Integrations', Icon.plug]]],
 ]
-const NEEDS_BOARD = new Set(['dashboard', 'gex', 'chart'])
+const NEEDS_BOARD = new Set(['dashboard', 'gex', 'chart', 'scale'])
 
 export default function App() {
   const [page, setPage] = useState(() => localStorage.getItem('page') || 'dashboard')
@@ -209,6 +210,7 @@ export default function App() {
             {board && page === 'dashboard' && <Dashboard {...props} />}
             {board && page === 'gex' && <GexPage {...props} />}
             {board && page === 'chart' && <ChartPage {...props} />}
+            {board && page === 'scale' && <ScalePage board={board} />}
             {page === 'calculator' && <Calculator {...props} />}
             {page === 'integrations' && <Integrations symbols={symbols} onSaved={() => setVersion((v) => v + 1)} />}
           </div>

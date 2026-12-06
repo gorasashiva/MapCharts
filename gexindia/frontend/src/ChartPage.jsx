@@ -69,7 +69,7 @@ export default function ChartPage({ board, symbol }) {
       }
     }
     load()
-    const id = replayDay ? null : setInterval(load, 20000)
+    const id = replayDay ? null : setInterval(load, 5000)
     return () => { alive = false; clearInterval(id) }
   }, [symbol, interval, replayDay])
 
