@@ -129,7 +129,7 @@ export function captionEagle(i: EagleCaptionInput): string {
     `🦅 <b>EAGLE SCALPING</b> · ${esc(i.mode)} mode — confirmed swing ${buy ? 'LOW' : 'HIGH'}`,
     status,
     '',
-    ...planLines(i.symbol, i.plan, 'Entry (pivot close)'),
+    ...planLines(i.symbol, i.plan, 'Entry (at confirmation)'),
     '',
     `📌 Pivot ${fmtTime(i.pivotTime)} · confirmed ${i.barsSincePivot} bars later`,
     `📈 Price now <code>${fmtPrice(i.symbol, i.now)}</code> (${i.rNow >= 0 ? '+' : '−'}${Math.abs(i.rNow).toFixed(2)}R from the entry)`,

@@ -72,7 +72,7 @@ function pill(ctx: CanvasRenderingContext2D, text: string, x: number, y: number,
 
 const FOOTER: Record<Alert['kind'], string> = {
   indibot: 'Blue ribbon = EMA 5–34 (grey when bearish) · purple = EMA 200 · shaded boxes: red = risk to the stop, green = reward to the last target',
-  eagle: 'Marker = the confirmed swing pivot · dotted line = the bar that confirmed it · red box = risk to the stop, green box = reward to TP5',
+  eagle: 'BUY / SELL = the bar that confirmed the swing, where you can act · dotted line = the swing itself · red box = risk to the stop, green box = reward to TP5',
   footprint: 'Right panel: buy (green) vs sell (red) volume at each price in the signal bar · strip below: bar delta (buy − sell) · blue box = signal bar range',
   block: 'Shaded box = the 1H/4H block: where the 1H and 4H highs (or lows) lined up · dashed lines = the two aligned levels · fainter box = the other side',
 }

@@ -225,7 +225,10 @@ describe('Eagle Scalping alerts', () => {
       expect(a.key.startsWith('eagle|BTCUSD|15m|Aggressive|')).toBe(true)
       expect(a.scene.lines.filter((l) => l.label.startsWith('TP'))).toHaveLength(5)
       expect(a.caption.includes('Fresh') || a.caption.includes('Late')).toBe(true)
-      expect(a.scene.vlines[0].label).toBe('pivot confirmed')
+      expect(a.scene.vlines[0].label).toMatch(/^swing (low|high)$/)
+      // the trade starts on the confirming bar: the marker and every level begin there, not on the pivot
+      expect(a.scene.markers[0].t).toBe(a.time)
+      expect(a.scene.lines.every((l) => l.from === a.time)).toBe(true)
     }
   })
 

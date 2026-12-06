@@ -6,6 +6,13 @@ export interface EagleScalpingOptions {
   mode: EagleMode
   atrLength: number
   riskMultiplier: number
+  /**
+   * Where the trade starts. 'pivot' is the original Pine script: entry at the pivot bar's close, drawn back on the
+   * pivot even though the pivot is only known `pivotSide` bars later (so price has often passed the targets by the
+   * time the label appears). 'confirmation' starts the trade on the bar that CONFIRMED the pivot, at that bar's close,
+   * so the entry, stop and targets can actually be traded. The stop is still beyond the pivot's extreme.
+   */
+  entry?: 'pivot' | 'confirmation'
 }
 
 export const EAGLE_DEFAULTS: EagleScalpingOptions = {
@@ -15,8 +22,10 @@ export const EAGLE_DEFAULTS: EagleScalpingOptions = {
 }
 
 export interface EagleSignal {
-  /** Center bar of the confirmed pivot; Pine plots the signal at this bar. */
+  /** Center bar of the confirmed pivot (the swing low / high itself). */
   index: number
+  /** Bar the trade starts on: the pivot bar in 'pivot' mode, the confirming bar in 'confirmation' mode. Labels and levels begin here. */
+  entryIndex: number
   /** Bar on which the right-hand pivot window finished. */
   confirmedAt: number
   dir: 1 | -1
@@ -92,16 +101,18 @@ export function computeEagleScalping(
     if (!buy && !sell) continue
 
     const pivot = candles[index]
-    const entry = pivot.close
+    const startIndex = options.entry === 'confirmation' ? index + pivotSide : index
+    const entry = candles[startIndex].close
     const riskBase = Number.isFinite(atrValues[index]) && atrValues[index] !== 0
       ? atrValues[index] * riskMultiplier
       : pivot.high - pivot.low
     const dir = buy ? 1 : -1
     const stop = buy ? pivot.low - riskBase : pivot.high + riskBase
     const risk = buy ? entry - stop : stop - entry
-    if (signals.length) signals[signals.length - 1].endIndex = index
+    if (signals.length) signals[signals.length - 1].endIndex = startIndex
     signals.push({
       index,
+      entryIndex: startIndex,
       confirmedAt: index + pivotSide,
       dir,
       entry,

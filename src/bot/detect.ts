@@ -80,7 +80,8 @@ export function indibotAlerts(symbol: BotSymbol, tf: string, candles: Candle[], 
 // ---------------------------------------------------------------- EAGLE SCALPING ------------------------------
 
 export function eagleAlerts(symbol: BotSymbol, tf: string, candles: Candle[], mode: EagleMode, sinceTime: number, skipSpent: boolean): Alert[] {
-  const r = computeEagleScalping(candles, { ...EAGLE_DEFAULTS, mode })
+  // entry 'confirmation': the trade starts on the bar that confirmed the pivot, so it is tradeable the moment it is posted
+  const r = computeEagleScalping(candles, { ...EAGLE_DEFAULTS, mode, entry: 'confirmation' })
   const tfSec = TF_SECONDS[tf]
   const last = candles.length - 1
   const out: Alert[] = []
@@ -88,7 +89,7 @@ export function eagleAlerts(symbol: BotSymbol, tf: string, candles: Candle[], mo
     const conf = candles[s.confirmedAt]
     const pivot = candles[s.index]
     if (!conf || !pivot || conf.time <= sinceTime) continue
-    const after = candles.slice(s.index + 1)
+    const after = candles.slice(s.entryIndex + 1)
     const hitStop = after.some((c) => (s.dir > 0 ? c.low <= s.stop : c.high >= s.stop))
     // Eagle confirms its pivot many bars late, so price has often run already: count the targets behind price
     const reached = s.targets.filter((tp) => after.some((c) => (s.dir > 0 ? c.high >= tp : c.low <= tp))).length
@@ -100,13 +101,13 @@ export function eagleAlerts(symbol: BotSymbol, tf: string, candles: Candle[], mo
     const rNow = risk > 0 ? (s.dir * (now - s.entry)) / risk : 0
     const start = Math.max(0, Math.min(s.index - 40, last - WINDOW + 1))
     const scene = emptyScene(candles.slice(start), tf)
-    const lv = tradeLevels(plan, pivot.time, (i) => `TP${i + 1}`)
+    const lv = tradeLevels(plan, conf.time, (i) => `TP${i + 1}`)
     scene.lines.push(...lv.lines)
     scene.boxes.push(...lv.boxes)
     const buy = s.dir > 0
-    scene.markers.push({ t: pivot.time, price: buy ? pivot.low : pivot.high, text: buy ? 'BUY' : 'SELL', tone: buy ? 'long' : 'short', pos: buy ? 'below' : 'above' })
-    scene.vlines.push({ t: conf.time, label: 'pivot confirmed', tone: 'info' })
-    scene.highlightTime = pivot.time
+    scene.markers.push({ t: conf.time, price: buy ? conf.low : conf.high, text: buy ? 'BUY' : 'SELL', tone: buy ? 'long' : 'short', pos: buy ? 'below' : 'above' })
+    scene.vlines.push({ t: pivot.time, label: buy ? 'swing low' : 'swing high', tone: 'info' })
+    scene.highlightTime = conf.time
     out.push({
       key: `eagle|${symbol}|${tf}|${mode}|${pivot.time}`,
       kind: 'eagle',

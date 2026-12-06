@@ -213,6 +213,28 @@ describe('Eagle Scalping model (indicators collate / indicator 4)', () => {
     expect(r.signals[r.signals.length - 1].endIndex).toBe(candles.length - 1)
   })
 
+  it("'confirmation' entry starts the trade on the bar that confirmed the pivot, at that bar's close", () => {
+    const o = { ...EAGLE_DEFAULTS, mode: 'Aggressive' as const, atrLength: 14, riskMultiplier: 3 }
+    const orig = computeEagleScalping(candles, { ...o, entry: 'pivot' })
+    const conf = computeEagleScalping(candles, { ...o, entry: 'confirmation' })
+    const atr = atrRef(candles, 14)
+    expect(conf.signals.map((s) => s.index)).toEqual(orig.signals.map((s) => s.index)) // same pivots, only the entry moves
+    for (const s of conf.signals) {
+      expect(s.entryIndex).toBe(s.confirmedAt)
+      expect(s.entry).toBe(candles[s.confirmedAt].close)
+      // the stop is still beyond the pivot's own extreme, by the same ATR distance as the original
+      const c = candles[s.index]
+      const base = Number.isFinite(atr[s.index]) && atr[s.index] !== 0 ? atr[s.index] * 3 : c.high - c.low
+      expect(s.stop).toBeCloseTo(s.dir > 0 ? c.low - base : c.high + base, 8)
+      const risk = Math.abs(s.entry - s.stop)
+      s.targets.forEach((t, k) => expect(t).toBeCloseTo(s.entry + s.dir * risk * (k + 1), 8))
+      expect(s.dir > 0 ? s.stop < s.entry : s.stop > s.entry).toBe(true)
+    }
+    for (let i = 0; i < conf.signals.length - 1; i++) expect(conf.signals[i].endIndex).toBe(conf.signals[i + 1].entryIndex)
+    // the original mode is unchanged: it starts on the pivot itself
+    for (const s of orig.signals) expect(s.entryIndex).toBe(s.index)
+  })
+
   it('slower modes use a wider pivot window and fewer signals', () => {
     const fast = computeEagleScalping(candles, { ...EAGLE_DEFAULTS, mode: 'Aggressive' })
     const slow = computeEagleScalping(candles, { ...EAGLE_DEFAULTS, mode: 'Day' })
