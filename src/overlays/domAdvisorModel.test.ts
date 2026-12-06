@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { advise, AdvisorRecord, scoreFactors, type AdvisorInput } from './domAdvisorModel'
+import { advise, AdvisorRecord, MIN_STOP_TM, scoreFactors, type AdvisorInput } from './domAdvisorModel'
 
 // Price 100, a typical 1-minute move of 0.20, ten minutes of book watched, nothing happening.
 const QUIET: AdvisorInput = {
@@ -49,8 +49,10 @@ describe('DOM advisor — readings', () => {
     expect(a.factors.map((f) => f.name)).toEqual(['Absorption', 'Flow vs price', 'Location'])
     expect(a.plan).toMatchObject({ zoneFrom: 'REAL WALL', targetFrom: 'GEX R1', target: 100.8 })
     expect(a.plan!.zone[0]).toBeCloseTo(99.9)
-    expect(a.plan!.stop).toBeCloseTo(99.75)
-    expect(a.plan!.rr).toBeGreaterThan(3)
+    // the stop is at least MIN_STOP_TM typical moves below the entry, and no tighter than the wall's 0.75-move stop
+    expect(a.plan!.zone[1] - a.plan!.stop).toBeGreaterThanOrEqual(MIN_STOP_TM * BULLISH.typicalMove - 1e-9)
+    expect(a.plan!.stop).toBeLessThanOrEqual(99.75 + 1e-9)
+    expect(a.plan!.rr).toBeGreaterThan(1.5)
   })
 
   it('the mirror image is LOOK FOR SHORTS', () => {
@@ -100,9 +102,11 @@ describe('DOM advisor — trade horizon', () => {
     const wide = { ...BULLISH, typicalMove: 0.8, resistances: [{ price: 104, label: 'GEX R1', strength: 70 }] }
     const small = advise({ ...wide, typicalMove: 0.2 }).plan!
     const big = advise(wide).plan!
-    // stop 0.75 typical moves beyond the wall at 99.9
-    expect(small.stop).toBeCloseTo(99.75)
-    expect(big.stop).toBeCloseTo(99.3)
+    // stop at least MIN_STOP_TM typical moves from the entry, and no tighter than 0.75 moves beyond the wall at 99.9
+    expect(small.zone[1] - small.stop).toBeGreaterThanOrEqual(MIN_STOP_TM * 0.2 - 1e-9)
+    expect(small.stop).toBeLessThanOrEqual(99.75 + 1e-9)
+    expect(big.zone[1] - big.stop).toBeGreaterThanOrEqual(MIN_STOP_TM * 0.8 - 1e-9)
+    expect(big.stop).toBeLessThanOrEqual(99.3 + 1e-9)
     expect(big.target).toBe(104)
   })
 

@@ -51,12 +51,15 @@ import { tpoFade, computeTpoFadeModel, drawTpoFade, tpoFadeTrades, type TpoFadeM
 import { tpoTv, computeTpoTvModel, drawTpoTv, type TpoTvModel } from './tpoTv'
 import { tpoStrategy, computeTpoStrategyModel, drawTpoStrategy, type TpoStrategyModel } from './tpoStrategy'
 import { vpFade, computeVpFadeModel, drawVpFade, vpFadeTrades, type VpFadeModel } from './vpFade'
+import { gannFan, computeGannFanModel, drawGannFan, type GannFanModel } from './gannFan'
 import { bullseyeOf, computeBullseyeModel, drawBullseye, type BullseyeModel } from './bullseyeOf'
 import { fvgMid, computeFvgMidModel, drawFvgMid, type FvgMidModel } from './fvgMid'
 import { vwapEmaAngle, computeVwapEmaAngleModel, drawVwapEmaAngle, type VwapEmaAngleModel } from './vwapEmaAngle'
 import { dcCprBb, computeDcCprBbModel, drawDcCprBb, type DcCprBbModel } from './dcCprBb'
 import { nyFade, computeNyFadeModel, drawNyFade, nyFadeTrades, type NyFadeModel } from './nyFade'
 import { computeVortex } from '../../src/overlays/vortexModel'
+import { eagleScalping, computeEagleScalpingModel, drawEagleScalping, type EagleScalpingModel } from './eagleScalping'
+import { superIndibot, computeSuperIndibotModel, drawSuperIndibot, type SuperIndibotModel } from './superIndibot'
 
 // ---- Pine-style helpers (ta.*) ----
 
@@ -1572,7 +1575,7 @@ function salaarSignals(candles: Candle[], params: Record<string, number>): Signa
  *  leg a full recompute would find, silently freezing the plotted levels.
  *  See lionPivots/lionFindLeg above: the swing search needs pivots from the
  *  full loaded history, not just the last `warmupBars` candles. */
-export const FULL_HISTORY_INDICATOR_IDS = new Set<string>([lionIndicator.id, shadow1sc.id, zigzagFib.id, sessionReversal.id, rangeBreakout.id, renkoFade.id, sessionsIndicator.id, sessionsV2Indicator.id, marketStructure.id, mtfCisd.id, hlBlocks.id, aiTrades.id, bulbArrow.id, flyingCpr.id, tpoFade.id, fvgMid.id, tpoTv.id, tpoStrategy.id, vpFade.id, bullseyeOf.id, vwapEmaAngle.id, dcCprBb.id, nyFade.id])
+export const FULL_HISTORY_INDICATOR_IDS = new Set<string>([lionIndicator.id, shadow1sc.id, zigzagFib.id, sessionReversal.id, rangeBreakout.id, renkoFade.id, sessionsIndicator.id, sessionsV2Indicator.id, marketStructure.id, mtfCisd.id, hlBlocks.id, aiTrades.id, bulbArrow.id, flyingCpr.id, tpoFade.id, fvgMid.id, tpoTv.id, tpoStrategy.id, vpFade.id, gannFan.id, bullseyeOf.id, vwapEmaAngle.id, dcCprBb.id, nyFade.id, eagleScalping.id, superIndibot.id])
 
 const SIGNAL_SOURCES: Record<string, (candles: Candle[], params: Record<string, number>) => Signal[]> = {
   [chotaPanditV3.id]: chotaSignals,
@@ -1684,6 +1687,10 @@ const CANVAS_SOURCES: Record<string, CanvasSource> = {
     draw: (g, conv, rect, candles, model, ctx) => drawVpFade(g, conv, rect, candles, model as VpFadeModel, ctx),
     strategy: { name: 'VP Fade 1:2 (prior VAH/VAL → POC)', trades: vpFadeTrades },
   },
+  [gannFan.id]: {
+    compute: computeGannFanModel,
+    draw: (g, conv, rect, candles, model, ctx) => drawGannFan(g, conv, rect, candles, model as GannFanModel, ctx),
+  },
   [domHeatmap.id]: {
     compute: computeDomHeatmapModel,
     draw: (g, conv, rect, candles, model, ctx) => drawDomHeatmap(g, conv, rect, candles, model as DomHeatmapModel, ctx),
@@ -1738,6 +1745,14 @@ const CANVAS_SOURCES: Record<string, CanvasSource> = {
     draw: (g, conv, rect, candles, model, ctx) => drawNyFade(g, conv, rect, candles, model as NyFadeModel, ctx),
     strategy: { name: 'NY First-Hour Fade (sessions)', trades: nyFadeTrades },
   },
+  [eagleScalping.id]: {
+    compute: computeEagleScalpingModel,
+    draw: (g, conv, rect, candles, model) => drawEagleScalping(g, conv, rect, candles, model as EagleScalpingModel),
+  },
+  [superIndibot.id]: {
+    compute: computeSuperIndibotModel,
+    draw: (g, conv, rect, candles, model, ctx) => drawSuperIndibot(g, conv, rect, candles, model as SuperIndibotModel, ctx),
+  },
 }
 
 /** The canvas renderer for an indicator id, if it has one. */
@@ -1786,6 +1801,7 @@ export const CUSTOM_INDICATORS: IndicatorDef[] = [
   domHeatmap,
   tpoStrategy,
   vpFade,
+  gannFan,
   bullseyeOf,
   mtfCisd,
   hlBlocks,
@@ -1798,6 +1814,8 @@ export const CUSTOM_INDICATORS: IndicatorDef[] = [
   vwapEmaAngle,
   dcCprBb,
   nyFade,
+  eagleScalping,
+  superIndibot,
   vortex,
 ]
 

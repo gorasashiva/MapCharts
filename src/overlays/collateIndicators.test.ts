@@ -3,6 +3,8 @@ import type { Candle } from '../core/types'
 import { computePeriodKeys, weekdayOf } from './periodKeys'
 import { VEA_DEFAULTS, computeVwapEmaAngle } from './vwapEmaAngleModel'
 import { DC_CPR_BB_DEFAULTS, computeDcCprBb, cprFrom } from './dcCprBbModel'
+import { EAGLE_DEFAULTS, computeEagleScalping } from './eagleScalpingModel'
+import { SUPER_INDIBOT_DEFAULTS, computeSuperIndibot } from './superIndibotModel'
 
 const H = 3_600_000
 const DAY = 24 * H
@@ -151,5 +153,128 @@ describe('DC CPR BB model', () => {
       best = Math.min(best, performance.now() - t0)
     }
     expect(best).toBeLessThan(80) // ~15 ms on a laptop; generous for parallel test runs
+  })
+})
+
+/** Independent Wilder ATR: SMA seed over the first `len` true ranges, then RMA. */
+function atrRef(cs: Candle[], len: number): number[] {
+  const tr = cs.map((c, i) => (i === 0 ? c.high - c.low : Math.max(c.high - c.low, Math.abs(c.high - cs[i - 1].close), Math.abs(c.low - cs[i - 1].close))))
+  const out = new Array<number>(cs.length).fill(Number.NaN)
+  let prev = tr.slice(0, len).reduce((a, b) => a + b, 0) / len
+  out[len - 1] = prev
+  for (let i = len; i < cs.length; i++) {
+    prev = (prev * (len - 1) + tr[i]) / len
+    out[i] = prev
+  }
+  return out
+}
+
+describe('Eagle Scalping model (indicators collate / indicator 4)', () => {
+  const candles = walk(2000)
+  const side = Math.floor(24 / 2) // Aggressive window 24
+
+  it('reports exactly the confirmed pivots (Pine ta.pivothigh / ta.pivotlow)', () => {
+    const r = computeEagleScalping(candles, { ...EAGLE_DEFAULTS, mode: 'Aggressive' })
+    expect(r.pivotSide).toBe(side)
+    const want: number[] = []
+    for (let i = side; i + side < candles.length; i++) {
+      let low = true
+      let high = true
+      for (let k = 1; k <= side; k++) {
+        if (candles[i - k].low <= candles[i].low || candles[i + k].low < candles[i].low) low = false
+        if (candles[i - k].high >= candles[i].high || candles[i + k].high > candles[i].high) high = false
+      }
+      if (low || high) want.push(i)
+    }
+    expect(r.signals.map((s) => s.index)).toEqual(want)
+    expect(want.length).toBeGreaterThan(5)
+    for (const s of r.signals) expect(s.confirmedAt).toBe(s.index + side)
+  })
+
+  it('entry, ATR stop and five R-multiple targets follow the script', () => {
+    const o = { ...EAGLE_DEFAULTS, mode: 'Aggressive' as const, atrLength: 14, riskMultiplier: 3 }
+    const r = computeEagleScalping(candles, o)
+    const atr = atrRef(candles, 14)
+    for (const s of r.signals) {
+      const c = candles[s.index]
+      const base = Number.isFinite(atr[s.index]) && atr[s.index] !== 0 ? atr[s.index] * 3 : c.high - c.low
+      expect(s.entry).toBe(c.close)
+      const buy = s.dir === 1
+      expect(s.stop).toBeCloseTo(buy ? c.low - base : c.high + base, 8)
+      const risk = Math.abs(s.entry - s.stop)
+      expect(s.targets).toHaveLength(5)
+      s.targets.forEach((t, k) => expect(t).toBeCloseTo(s.entry + s.dir * risk * (k + 1), 8))
+    }
+  })
+
+  it('each signal\'s levels end where the next pivot starts; the last runs to the chart end', () => {
+    const r = computeEagleScalping(candles)
+    for (let i = 0; i < r.signals.length - 1; i++) expect(r.signals[i].endIndex).toBe(r.signals[i + 1].index)
+    expect(r.signals[r.signals.length - 1].endIndex).toBe(candles.length - 1)
+  })
+
+  it('slower modes use a wider pivot window and fewer signals', () => {
+    const fast = computeEagleScalping(candles, { ...EAGLE_DEFAULTS, mode: 'Aggressive' })
+    const slow = computeEagleScalping(candles, { ...EAGLE_DEFAULTS, mode: 'Day' })
+    expect(slow.pivotSide).toBe(50)
+    expect(slow.signals.length).toBeLessThan(fast.signals.length)
+  })
+})
+
+describe('SUPER INDIBOT model (indicators collate / indicator 5)', () => {
+  const candles = walk(3000)
+
+  it('signals are EMA(11) / EMA(34) crossovers on Pine ta.ema (seeded with the first close)', () => {
+    const r = computeSuperIndibot(candles, SUPER_INDIBOT_DEFAULTS)
+    const ema = (len: number): number[] => {
+      const a = 2 / (len + 1)
+      const out: number[] = []
+      let p = candles[0].close
+      for (let i = 0; i < candles.length; i++) {
+        p = i === 0 ? candles[0].close : candles[i].close * a + p * (1 - a)
+        out.push(p)
+      }
+      return out
+    }
+    const fast = ema(11)
+    const slow = ema(34)
+    const want: number[] = []
+    for (let i = 1; i < candles.length; i++) {
+      if ((fast[i] > slow[i] && fast[i - 1] <= slow[i - 1]) || (slow[i] > fast[i] && slow[i - 1] <= fast[i - 1])) want.push(i)
+    }
+    expect(r.trades.map((t) => t.index)).toEqual(want)
+    expect(want.length).toBeGreaterThan(5)
+    r.trades.forEach((t) => expect(t.dir).toBe(fast[t.index] > slow[t.index] ? 1 : -1))
+    expect(r.bullish[candles.length - 1]).toBe(slow[candles.length - 1] < fast[candles.length - 1])
+  })
+
+  it('entry, ATR stop and take-profit levels follow the script', () => {
+    const r = computeSuperIndibot(candles, SUPER_INDIBOT_DEFAULTS)
+    const atr = atrRef(candles, 14)
+    for (const t of r.trades) {
+      expect(t.entry).toBe(candles[t.index].close)
+      const risk = atr[t.index] * 2
+      if (!Number.isFinite(risk)) continue
+      expect(t.stop).toBeCloseTo(t.entry - t.dir * risk, 8)
+      expect(t.targets).toHaveLength(4)
+      t.targets.forEach((tp, k) => expect(tp).toBeCloseTo(t.entry + t.dir * risk * (k + 1), 8))
+    }
+  })
+
+  it('take-profit count setting trims the targets (1-4)', () => {
+    for (const n of [1, 2, 3, 4]) {
+      const r = computeSuperIndibot(candles, { ...SUPER_INDIBOT_DEFAULTS, takeProfitCount: n })
+      expect(r.trades.every((t) => t.targets.length === n)).toBe(true)
+    }
+  })
+
+  it('hit counters are consistent: TP1 >= TP2 >= TP3 >= TP4, samples within the trades', () => {
+    const r = computeSuperIndibot(candles, SUPER_INDIBOT_DEFAULTS)
+    expect(r.tpHits[0]).toBeGreaterThanOrEqual(r.tpHits[1])
+    expect(r.tpHits[1]).toBeGreaterThanOrEqual(r.tpHits[2])
+    expect(r.tpHits[2]).toBeGreaterThanOrEqual(r.tpHits[3])
+    expect(r.stopHits).toBeLessThanOrEqual(r.trades.length)
+    expect(r.accuracySamples).toBeLessThanOrEqual(r.trades.length)
+    expect(r.successfulSignals).toBeLessThanOrEqual(r.accuracySamples)
   })
 })

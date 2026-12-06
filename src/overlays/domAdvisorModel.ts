@@ -85,6 +85,8 @@ export interface Advice {
 
 export const ADVISOR_THRESHOLD = 25 // |score| needed to lean one way
 export const MIN_RR = 1.5
+/** A stop closer than this many typical moves to the entry is inside normal noise. */
+export const MIN_STOP_TM = 1.5
 export const WARMUP_MS = 3 * 60_000
 
 const clamp = (x: number, lo = -1, hi = 1): number => Math.max(lo, Math.min(hi, x))
@@ -176,9 +178,13 @@ export function makePlan(i: AdvisorInput, bias: 'long' | 'short'): Plan {
   const useLevel = zoneLevel !== null && Math.abs(zoneLevel.price - i.price) <= 3 * tm
   const anchor = useLevel ? zoneLevel.price : i.price
   const zone: [number, number] = long ? [anchor, Math.max(anchor, Math.min(i.price, anchor + 0.5 * tm))] : [Math.min(anchor, Math.max(i.price, anchor - 0.5 * tm)), anchor]
-  const stop = long ? anchor - 0.75 * tm : anchor + 0.75 * tm
-  const target = targetLevel ? targetLevel.price : long ? i.price + 3 * tm : i.price - 3 * tm
   const entry = long ? zone[1] : zone[0]
+  // The stop sits beyond the level, but never inside normal noise from the entry: in replay, stops under
+  // MIN_STOP_TM typical moves were hit ~85% of the time, so the stop is pushed out to that floor.
+  const levelStop = long ? anchor - 0.75 * tm : anchor + 0.75 * tm
+  const noiseStop = long ? entry - MIN_STOP_TM * tm : entry + MIN_STOP_TM * tm
+  const stop = long ? Math.min(levelStop, noiseStop) : Math.max(levelStop, noiseStop)
+  const target = targetLevel ? targetLevel.price : long ? i.price + 3 * tm : i.price - 3 * tm
   const risk = Math.abs(entry - stop)
   const rr = risk > 0 ? Math.abs(target - entry) / risk : 0
   return { zone, stop, target, rr, zoneFrom: useLevel ? zoneLevel.label : 'current price', targetFrom: targetLevel ? targetLevel.label : '3 typical moves' }
