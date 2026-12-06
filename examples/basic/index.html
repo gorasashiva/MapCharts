@@ -1988,7 +1988,7 @@
         }
       }
 
-      /* ---- GEX Dashboard ---- */
+      /* ---- GEX tab: the GEX India Pro app (gexindia/), embedded ---- */
       #gexdash {
         display: none;
         flex-direction: column;
@@ -1996,112 +1996,12 @@
         min-width: 0;
         background: var(--bg);
       }
-      .gxd-label {
-        color: var(--muted);
-        font-size: 11px;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-      }
-      .gxd-near {
-        width: 52px;
-      }
-      .gxd-body {
+      #gexdash iframe {
         flex: 1;
-        overflow: auto;
-        min-height: 0;
-      }
-      .gxd-empty {
-        padding: 24px;
-        color: var(--muted);
-        font-size: 13px;
-      }
-      .gxd-table {
         width: 100%;
-        border-collapse: collapse;
-        font-size: 12px;
-        font-variant-numeric: tabular-nums;
-      }
-      .gxd-table th,
-      .gxd-table td {
-        padding: 5px 10px;
-        text-align: right;
-        white-space: nowrap;
-      }
-      .gxd-table thead th {
-        position: sticky;
-        top: 0;
-        background: var(--bg);
-        color: var(--muted);
-        font-weight: 600;
-        border-bottom: 1px solid var(--border);
-        z-index: 1;
-      }
-      .gxd-th-strike,
-      .gxd-td-strike {
-        text-align: left;
-        color: var(--accent);
-        font-weight: 700;
-      }
-      .gxd-th-sep,
-      .gxd-td-sep {
-        width: 24px;
-        padding: 0;
-        border-left: 1px solid var(--border);
-      }
-      .gxd-th-hist {
-        text-align: center;
-      }
-      .gxd-td-strike2 {
-        text-align: center;
-        color: var(--accent);
-        font-weight: 700;
-        background: var(--panel);
-        width: 56px;
-      }
-      .gxd-td-histneg,
-      .gxd-td-histpos {
-        position: relative;
-        min-width: 200px;
-        padding: 3px 10px;
-      }
-      .gxd-td-histneg {
-        display: flex;
-        align-items: center;
-        justify-content: flex-end;
-        text-align: right;
-      }
-      .gxd-td-histpos {
-        display: flex;
-        align-items: center;
-        justify-content: flex-start;
-        text-align: left;
-      }
-      .gxd-bar {
-        display: inline-block;
-        height: 14px;
-        background: rgba(217, 26, 217, 0.75);
-        border-radius: 2px;
-      }
-      .gxd-bar.neg {
-        background: rgba(0, 200, 210, 0.75);
-      }
-      /* Most positive / most negative net gamma strike in view. */
-      .gxd-bar.peak-pos {
-        background: #39ff14;
-      }
-      .gxd-bar.peak-neg {
-        background: #ffd600;
-      }
-      .gxd-bar-val {
-        margin: 0 8px;
-        color: var(--text);
-        white-space: nowrap;
-      }
-      .gxd-net td {
-        border-top: 1px solid var(--border);
-        font-weight: 700;
-        color: var(--text);
-        background: var(--panel);
+        min-height: 0;
+        border: 0;
+        background: #05060a;
       }
       .opt-table {
         width: 100%;

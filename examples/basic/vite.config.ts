@@ -21,5 +21,13 @@ export default defineConfig({
   plugins: [buddyBridge()],
   // Trailing slash matters: proxy keys are prefixes, and '/tape' would also grab /tapeHistory.ts.
   // /maplevels/* (MAP V3's recorded GLD option chains) goes to recorder/mapRecorder.mjs.
-  server: { proxy: { '/tape/': 'http://localhost:8787', '/maplevels/': 'http://localhost:8788' } },
+  // /gexindia/* is the GEX tab (gexindia/, a FastAPI app + its own React build): start it with
+  // `PORT=8790 ./gexindia/start.sh`. In production nginx serves the build and proxies /gexindia/api/.
+  server: {
+    proxy: {
+      '/tape/': 'http://localhost:8787',
+      '/maplevels/': 'http://localhost:8788',
+      '/gexindia/': { target: 'http://localhost:8790', rewrite: (p) => p.replace(/^\/gexindia/, '') },
+    },
+  },
 })

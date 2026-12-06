@@ -7,6 +7,10 @@ echo "== services"
 for s in candl-tape candl-book candl-map nginx; do
   printf '%-12s %s\n' "$s" "$(systemctl is-active "$s")"
 done
+# the GEX tab backend is optional: shown once gexindia-setup.sh has installed it
+if [[ -f /etc/systemd/system/candl-gexindia.service ]]; then
+  printf '%-14s %s\n' candl-gexindia "$(systemctl is-active candl-gexindia)"
+fi
 # the Telegram signal bot is optional: shown only once telegram-setup.sh has installed it
 if [[ -f /etc/systemd/system/candl-telegram.service ]]; then
   printf '%-14s %s\n' candl-telegram "$(systemctl is-active candl-telegram)"
