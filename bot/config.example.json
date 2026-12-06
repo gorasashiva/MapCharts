@@ -2,11 +2,13 @@
   "symbols": ["XAUTUSD", "BTCUSD", "ETHUSD"],
   "pollSec": 30,
   "eagle": [
+    { "tf": "3m", "mode": "Aggressive", "skipSpent": true },
+    { "tf": "5m", "mode": "Aggressive", "skipSpent": true },
     { "tf": "15m", "mode": "Scalping" },
     { "tf": "1h", "mode": "Day" }
   ],
-  "indibot": [{ "tf": "15m" }, { "tf": "1h" }],
-  "footprint": [{ "tf": "5m" }, { "tf": "15m" }],
+  "indibot": [{ "tf": "3m" }, { "tf": "5m" }, { "tf": "15m" }, { "tf": "1h" }],
+  "footprint": [{ "tf": "3m" }, { "tf": "5m" }, { "tf": "15m" }],
   "blocks": { "tf": "1h" },
   "eagleSkipSpent": false
 }

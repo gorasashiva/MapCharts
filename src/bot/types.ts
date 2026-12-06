@@ -115,7 +115,8 @@ export interface BotConfig {
   symbols: BotSymbol[]
   /** Seconds between checks for newly closed bars. */
   pollSec: number
-  eagle: { tf: string; mode: EagleMode }[]
+  /** `skipSpent` overrides `eagleSkipSpent` for this watcher: post only signals whose first target is not yet reached. */
+  eagle: { tf: string; mode: EagleMode; skipSpent?: boolean }[]
   indibot: { tf: string }[]
   footprint: { tf: string; setups?: Partial<Record<FpSetup, boolean>> }[]
   /** 1H / 4H block watcher: the chart timeframe it is evaluated on. */
@@ -127,13 +128,16 @@ export interface BotConfig {
 export const DEFAULT_CONFIG: BotConfig = {
   symbols: BOT_SYMBOLS,
   pollSec: 30,
-  // 5m watchers are left out by default: on gold they fire ~50 (SUPER INDIBOT) and ~78 (Eagle Aggressive) times a week
+  // 3m and 5m are busy: on gold alone SUPER INDIBOT fires ~16 / ~10 times and Eagle ~26 / ~15 times per trading
+  // day, so the fast Eagle watchers post only fresh signals (first target not yet reached)
   eagle: [
+    { tf: '3m', mode: 'Aggressive', skipSpent: true },
+    { tf: '5m', mode: 'Aggressive', skipSpent: true },
     { tf: '15m', mode: 'Scalping' },
     { tf: '1h', mode: 'Day' },
   ],
-  indibot: [{ tf: '15m' }, { tf: '1h' }],
-  footprint: [{ tf: '5m' }, { tf: '15m' }],
+  indibot: [{ tf: '3m' }, { tf: '5m' }, { tf: '15m' }, { tf: '1h' }],
+  footprint: [{ tf: '3m' }, { tf: '5m' }, { tf: '15m' }],
   blocks: { tf: '1h' },
   eagleSkipSpent: false,
 }

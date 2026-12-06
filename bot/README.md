@@ -33,9 +33,14 @@ Copy `bot/config.example.json` to `bot/config.json` and edit it (the file is git
 {
   "symbols": ["XAUTUSD", "BTCUSD", "ETHUSD"],
   "pollSec": 30,
-  "eagle":     [{ "tf": "15m", "mode": "Scalping" }, { "tf": "1h", "mode": "Day" }],
-  "indibot":   [{ "tf": "15m" }, { "tf": "1h" }],
-  "footprint": [{ "tf": "5m" }, { "tf": "15m" }],
+  "eagle": [
+    { "tf": "3m", "mode": "Aggressive", "skipSpent": true },
+    { "tf": "5m", "mode": "Aggressive", "skipSpent": true },
+    { "tf": "15m", "mode": "Scalping" },
+    { "tf": "1h", "mode": "Day" }
+  ],
+  "indibot":   [{ "tf": "3m" }, { "tf": "5m" }, { "tf": "15m" }, { "tf": "1h" }],
+  "footprint": [{ "tf": "3m" }, { "tf": "5m" }, { "tf": "15m" }],
   "blocks":    { "tf": "1h" },
   "eagleSkipSpent": false
 }
@@ -44,8 +49,11 @@ Copy `bot/config.example.json` to `bot/config.json` and edit it (the file is git
 * `symbols` can only list `XAUTUSD`, `BTCUSD`, `ETHUSD`. Anything else is rejected at start-up.
 * `eagle` modes: `Aggressive`, `Scalping`, `Day`, `Swing`, `Lazy` (the indicator's own settings). Timeframes: `1m 3m 5m 15m 30m 1h 2h 4h`.
 * `footprint` setups default to the two the study kept: `absorb` and `trap`. Add `"setups": {"stack": true, "diverge": true}` to turn the others on.
-* **How chatty it is.** On gold, 5-minute watchers fire about 50 (SUPER INDIBOT) and 78 (Eagle Aggressive) times a
-  week, so they are off by default. Add `{"tf":"5m"}` to `indibot` or `{"tf":"5m","mode":"Aggressive"}` to `eagle` if you want them.
+* **How chatty it is.** 3m and 5m are on by default. On gold alone, per trading day, 3m SUPER INDIBOT fires ~16 times
+  and 3m Eagle ~26; 5m SUPER INDIBOT ~10 and 5m Eagle ~15 (BTC and ETH trade every day and are usually busier). The fast
+  Eagle watchers therefore carry `"skipSpent": true` (only signals whose first target is not yet reached). To quiet the
+  channel, delete the `3m` entries, or keep one timeframe per indicator, then restart the service.
+* `skipSpent` can be set per Eagle watcher; `eagleSkipSpent` is the default for watchers that do not set it.
 * **Eagle is a lagging indicator.** It confirms a pivot only after half its window has passed (30 bars in Scalping
   mode), so price has usually moved already: on 15m gold, TP1 was already reached in about 64% of signals at the moment
   they confirmed. Each Eagle post says **Fresh** (no target reached yet) or **Late** (some already behind price).

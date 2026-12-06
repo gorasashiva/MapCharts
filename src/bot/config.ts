@@ -38,7 +38,7 @@ export function parseConfig(input: unknown): BotConfig {
   if (input.eagle !== undefined) {
     c.eagle = list(input.eagle, 'eagle').map((e) => {
       if (!MODES.includes(e.mode as (typeof MODES)[number])) throw new Error(`eagle: mode "${String(e.mode)}" is not one of ${MODES.join(', ')}`)
-      return { tf: tf(e.tf, 'eagle'), mode: e.mode as (typeof MODES)[number] }
+      return { tf: tf(e.tf, 'eagle'), mode: e.mode as (typeof MODES)[number], ...(e.skipSpent !== undefined ? { skipSpent: Boolean(e.skipSpent) } : {}) }
     })
   }
   if (input.indibot !== undefined) c.indibot = list(input.indibot, 'indibot').map((e) => ({ tf: tf(e.tf, 'indibot') }))

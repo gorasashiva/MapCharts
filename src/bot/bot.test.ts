@@ -329,7 +329,17 @@ describe('state', () => {
 describe('config', () => {
   it('defaults cover gold, BTC and ETH only', () => {
     expect(parseConfig(undefined).symbols).toEqual(['XAUTUSD', 'BTCUSD', 'ETHUSD'])
-    expect(countWatchers(DEFAULT_CONFIG)).toBe(3 * (2 + 2 + 2 + 1))
+    expect(countWatchers(DEFAULT_CONFIG)).toBe(3 * (4 + 4 + 3 + 1))
+  })
+
+  it('covers 3m and 5m for every indicator, and the fast Eagle watchers post only fresh signals', () => {
+    const c = parseConfig(undefined)
+    for (const list of [c.eagle, c.indibot, c.footprint]) {
+      expect(list.map((e) => e.tf)).toEqual(expect.arrayContaining(['3m', '5m']))
+    }
+    expect(c.eagle.filter((e) => e.tf === '3m' || e.tf === '5m').every((e) => e.skipSpent === true)).toBe(true)
+    expect(c.eagle.find((e) => e.tf === '15m')?.skipSpent).toBeUndefined()
+    expect(parseConfig({ eagle: [{ tf: '5m', mode: 'Aggressive', skipSpent: false }] }).eagle[0].skipSpent).toBe(false)
   })
 
   it('rejects any other market, so the bot can never post one', () => {

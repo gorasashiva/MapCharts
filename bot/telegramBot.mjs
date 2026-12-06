@@ -205,7 +205,7 @@ async function deliver(alert) {
 // ---------------------------------------------------------------- watchers --------------------------------------
 const watchers = []
 for (const symbol of config.symbols) {
-  for (const e of config.eagle) watchers.push({ kind: 'eagle', symbol, tf: e.tf, mode: e.mode, id: `eagle|${symbol}|${e.tf}|${e.mode}` })
+  for (const e of config.eagle) watchers.push({ kind: 'eagle', symbol, tf: e.tf, mode: e.mode, skipSpent: e.skipSpent ?? config.eagleSkipSpent, id: `eagle|${symbol}|${e.tf}|${e.mode}` })
   for (const e of config.indibot) watchers.push({ kind: 'indibot', symbol, tf: e.tf, id: `indibot|${symbol}|${e.tf}` })
   for (const e of config.footprint) watchers.push({ kind: 'footprint', symbol, tf: e.tf, setups: e.setups, id: `footprint|${symbol}|${e.tf}` })
   if (config.blocks) watchers.push({ kind: 'block', symbol, tf: config.blocks.tf, id: `block|${symbol}|${config.blocks.tf}` })
@@ -239,7 +239,7 @@ async function runWatcher(w, now, shared) {
       if (!closed.length) return []
       barTime = closed[closed.length - 1].time
       const since = getSince(state, w.id) ?? (LOOKBACK_MS > 0 ? barTime - LOOKBACK_MS : barTime)
-      alerts = w.kind === 'indibot' ? indibotAlerts(w.symbol, w.tf, closed, since) : eagleAlerts(w.symbol, w.tf, closed, w.mode, since, config.eagleSkipSpent)
+      alerts = w.kind === 'indibot' ? indibotAlerts(w.symbol, w.tf, closed, since) : eagleAlerts(w.symbol, w.tf, closed, w.mode, since, w.skipSpent)
     }
   }
   setSince(state, w.id, barTime)
