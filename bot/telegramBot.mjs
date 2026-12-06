@@ -220,6 +220,7 @@ async function runWatcher(w, now, shared) {
   if (w.kind === 'footprint') {
     // the setups need about 60 bars of context (swing, trend EMA, 20-bar averages): 100 is comfortable
     const fp = await loadFpBars(w.symbol, w.tf, 100, now)
+    if (DRY) log(`[dry-run] footprint data ${w.symbol} ${w.tf}: ${fp.length} bars${fp.length ? ` ${new Date(fp[0].time).toISOString().slice(0, 16)}Z → ${new Date(fp[fp.length - 1].time).toISOString().slice(0, 16)}Z` : ''}`)
     if (!fp.length) return []
     barTime = fp[fp.length - 1].time
     const since = getSince(state, w.id) ?? (LOOKBACK_MS > 0 ? barTime - LOOKBACK_MS : barTime)
