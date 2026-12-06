@@ -291,6 +291,12 @@ export function drawScene(ctx: CanvasRenderingContext2D, W: number, H: number, s
     ctx.fillRect(x - bodyW / 2, top, bodyW, Math.max(1.5, bot - top))
   })
 
+  // zone names that would sit on top of each other (two blocks at nearly the same price) are stacked
+  boxLabels.sort((a, b) => a.y - b.y)
+  for (let i = 1; i < boxLabels.length; i++) {
+    const prev = boxLabels[i - 1]
+    if (Math.abs(boxLabels[i].x - prev.x) < 240 && boxLabels[i].y - prev.y < 24) boxLabels[i].y = prev.y + 24
+  }
   for (const l of boxLabels) pill(ctx, l.text, l.x, l.y, l.fill, '#06101c', `bold 13px ${SANS}`, 8, 20)
 
   // level lines
