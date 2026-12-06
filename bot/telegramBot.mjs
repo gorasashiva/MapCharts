@@ -32,6 +32,7 @@ import { drawScene, IMAGE_H, IMAGE_W } from '../src/bot/chartDraw.ts'
 import { countWatchers, parseConfig } from '../src/bot/config.ts'
 import { barClose, captionOnline, fmtTime } from '../src/bot/format.ts'
 import { emptyState, getSince, hasSent, markSent, parseState, prune, setSince } from '../src/bot/state.ts'
+import { canPost } from '../src/bot/schedule.ts'
 import { redact, sendMessage, sendPhoto } from '../src/bot/telegram.ts'
 import { SYMBOL_INFO, TF_SECONDS } from '../src/bot/types.ts'
 
@@ -266,6 +267,11 @@ async function cycle(now) {
   pending.sort((a, b) => a.time - b.time)
   for (const a of pending) {
     if (hasSent(state, a.key)) continue
+    // outside a symbol's posting days (gold at weekends) the signal is dropped, not saved up for Monday
+    if (!canPost(a.symbol, now, config.weekdaysOnly, config.scheduleTimezone)) {
+      log(`skipped (${a.symbol} is posted Monday to Friday only): ${a.key}`)
+      continue
+    }
     if (await deliver(a)) markSent(state, a.key, now)
     saveState()
   }

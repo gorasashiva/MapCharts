@@ -10,5 +10,8 @@
   "indibot": [{ "tf": "3m" }, { "tf": "5m" }, { "tf": "15m" }, { "tf": "1h" }],
   "footprint": [{ "tf": "3m" }, { "tf": "5m" }, { "tf": "15m" }],
   "blocks": { "tf": "1h" },
-  "eagleSkipSpent": false
+  "eagleSkipSpent": false,
+  "style": "simple",
+  "weekdaysOnly": ["XAUTUSD"],
+  "scheduleTimezone": "Asia/Kolkata"
 }

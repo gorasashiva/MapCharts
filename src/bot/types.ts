@@ -119,6 +119,10 @@ export interface BotConfig {
   pollSec: number
   /** "simple": short, plain trade calls. "detailed": the full technical caption. */
   style: 'simple' | 'detailed'
+  /** Symbols that are posted Monday to Friday only (gold: its market is closed at weekends). */
+  weekdaysOnly: BotSymbol[]
+  /** Time zone the weekdays are counted in. */
+  scheduleTimezone: string
   /** `skipSpent` overrides `eagleSkipSpent` for this watcher: post only signals whose first target is not yet reached. */
   eagle: { tf: string; mode: EagleMode; skipSpent?: boolean }[]
   indibot: { tf: string }[]
@@ -133,6 +137,8 @@ export const DEFAULT_CONFIG: BotConfig = {
   symbols: BOT_SYMBOLS,
   pollSec: 30,
   style: 'simple',
+  weekdaysOnly: ['XAUTUSD'],
+  scheduleTimezone: 'Asia/Kolkata',
   // 3m and 5m are busy: on gold alone SUPER INDIBOT fires ~16 / ~10 times and Eagle ~26 / ~15 times per trading
   // day, so the fast Eagle watchers post only fresh signals (first target not yet reached)
   eagle: [

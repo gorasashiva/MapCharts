@@ -47,6 +47,10 @@ Copy `bot/config.example.json` to `bot/config.json` and edit it (the file is git
 ```
 
 * `symbols` can only list `XAUTUSD`, `BTCUSD`, `ETHUSD`. Anything else is rejected at start-up.
+* **Posting days.** `weekdaysOnly` (default `["XAUTUSD"]`) lists symbols posted Monday to Friday only; the days are counted in
+  `scheduleTimezone` (default `Asia/Kolkata`, so gold is silent from Saturday 00:00 to Sunday 23:59 IST). BTC and ETH post every day.
+  A gold signal that forms on a weekend is dropped, not saved up for Monday.
+* `style` is `"simple"` (short plain trade calls, the default) or `"detailed"` (the full technical caption).
 * `eagle` modes: `Aggressive`, `Scalping`, `Day`, `Swing`, `Lazy` (the indicator's own settings). Timeframes: `1m 3m 5m 15m 30m 1h 2h 4h`.
 * `footprint` setups default to the two the study kept: `absorb` and `trap`. Add `"setups": {"stack": true, "diverge": true}` to turn the others on.
 * **How chatty it is.** 3m and 5m are on by default. On gold alone, per trading day, 3m SUPER INDIBOT fires ~16 times

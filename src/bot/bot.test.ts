@@ -5,6 +5,7 @@ import { blockAlerts, buildFpBars, closedOnly, eagleAlerts, FpBuilder, footprint
 import { redact, sendMessage, sendPhoto } from './telegram'
 import { emptyState, getSince, hasSent, markSent, parseState, prune, setSince } from './state'
 import { countWatchers, parseConfig } from './config'
+import { canPost, weekdayIn } from './schedule'
 import { DEFAULT_CONFIG } from './types'
 
 const MIN = 60_000
@@ -140,6 +141,40 @@ describe('plain-language captions', () => {
     expect(parseConfig(undefined).style).toBe('simple')
     expect(parseConfig({ style: 'detailed' }).style).toBe('detailed')
     expect(() => parseConfig({ style: 'fancy' })).toThrow(/style/)
+  })
+})
+
+describe('posting schedule', () => {
+  const IST = 'Asia/Kolkata'
+  const at = (iso: string): number => Date.parse(iso)
+
+  it('counts weekdays in IST, with the day changing at IST midnight (18:30 UTC)', () => {
+    expect(weekdayIn(at('2026-12-06T12:00:00Z'), IST)).toBe(6) // Sunday
+    expect(weekdayIn(at('2026-12-06T18:29:59Z'), IST)).toBe(6) // Sunday 23:59:59 IST
+    expect(weekdayIn(at('2026-12-06T18:30:00Z'), IST)).toBe(0) // Monday 00:00 IST
+    expect(weekdayIn(at('2026-12-11T18:29:59Z'), IST)).toBe(4) // Friday 23:59:59 IST
+    expect(weekdayIn(at('2026-12-11T18:30:00Z'), IST)).toBe(5) // Saturday 00:00 IST
+  })
+
+  it('gold is posted Monday to Friday only; BTC and ETH every day', () => {
+    const only = ['XAUTUSD' as const]
+    expect(canPost('XAUTUSD', at('2026-12-06T12:00:00Z'), only, IST)).toBe(false) // Sunday
+    expect(canPost('XAUTUSD', at('2026-12-05T12:00:00Z'), only, IST)).toBe(false) // Saturday
+    expect(canPost('XAUTUSD', at('2026-12-07T04:00:00Z'), only, IST)).toBe(true) // Monday
+    expect(canPost('XAUTUSD', at('2026-12-11T12:00:00Z'), only, IST)).toBe(true) // Friday
+    for (const sym of ['BTCUSD' as const, 'ETHUSD' as const]) {
+      expect(canPost(sym, at('2026-12-06T12:00:00Z'), only, IST)).toBe(true) // Sunday
+      expect(canPost(sym, at('2026-12-05T12:00:00Z'), only, IST)).toBe(true) // Saturday
+    }
+  })
+
+  it('the config defaults to gold on weekdays in IST, and checks what it is given', () => {
+    const c = parseConfig(undefined)
+    expect(c.weekdaysOnly).toEqual(['XAUTUSD'])
+    expect(c.scheduleTimezone).toBe('Asia/Kolkata')
+    expect(parseConfig({ weekdaysOnly: [] }).weekdaysOnly).toEqual([])
+    expect(() => parseConfig({ weekdaysOnly: ['SOLUSD'] })).toThrow(/weekdaysOnly/)
+    expect(() => parseConfig({ scheduleTimezone: 'Mars/Base' })).toThrow(/time zone/)
   })
 })
 

@@ -10,6 +10,25 @@ done
 # the Telegram signal bot is optional: shown only once telegram-setup.sh has installed it
 if [[ -f /etc/systemd/system/candl-telegram.service ]]; then
   printf '%-14s %s\n' candl-telegram "$(systemctl is-active candl-telegram)"
+  if [[ -f /var/lib/candl/telegram/state.json ]]; then
+    echo "== signal bot: posts in the last 24 h"
+    python3 - <<'PY'
+import collections, datetime, json, time
+s = json.load(open("/var/lib/candl/telegram/state.json"))
+now = time.time() * 1000
+sent = [(k, v) for k, v in s.get("sent", {}).items() if not k.startswith("__") and now - v < 86_400_000]
+names = {"XAUTUSD": "gold", "BTCUSD": "BTC", "ETHUSD": "ETH"}
+by_sym = collections.Counter(names.get(k.split("|")[1], k.split("|")[1]) for k, _ in sent)
+by_kind = collections.Counter(k.split("|")[0] for k, _ in sent)
+print(f"total {len(sent)}   by market: " + (", ".join(f"{a} {b}" for a, b in sorted(by_sym.items())) or "none"))
+print("by indicator: " + (", ".join(f"{a} {b}" for a, b in sorted(by_kind.items())) or "none"))
+if sent:
+    last = max(v for _, v in sent) / 1000
+    ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+    print("last post: " + datetime.datetime.fromtimestamp(last, ist).strftime("%a %d %b %H:%M IST") + f" ({int((time.time() - last) / 60)} min ago)")
+PY
+    echo "send failures in the last 24 h: $(journalctl -u candl-telegram --since '-24 hours' --no-pager 2>/dev/null | grep -c 'send failed')"
+  fi
 fi
 
 echo "== recorders"

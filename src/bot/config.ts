@@ -28,6 +28,19 @@ export function parseConfig(input: unknown): BotConfig {
     if (input.style !== 'simple' && input.style !== 'detailed') throw new Error('style must be "simple" or "detailed"')
     c.style = input.style
   }
+  if (input.weekdaysOnly !== undefined) {
+    if (!Array.isArray(input.weekdaysOnly)) throw new Error('weekdaysOnly must be a list of symbols')
+    for (const s of input.weekdaysOnly) if (!BOT_SYMBOLS.includes(s as BotSymbol)) throw new Error(`weekdaysOnly: "${String(s)}" is not one of ${BOT_SYMBOLS.join(', ')}`)
+    c.weekdaysOnly = [...new Set(input.weekdaysOnly as BotSymbol[])]
+  }
+  if (input.scheduleTimezone !== undefined) {
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: String(input.scheduleTimezone) })
+    } catch {
+      throw new Error(`scheduleTimezone "${String(input.scheduleTimezone)}" is not a valid time zone (e.g. Asia/Kolkata)`)
+    }
+    c.scheduleTimezone = String(input.scheduleTimezone)
+  }
   const tf = (v: unknown, where: string): string => {
     if (typeof v !== 'string' || !(v in TF_SECONDS)) throw new Error(`${where}: timeframe "${String(v)}" is not one of ${Object.keys(TF_SECONDS).join(', ')}`)
     return v
