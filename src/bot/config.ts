@@ -24,6 +24,10 @@ export function parseConfig(input: unknown): BotConfig {
     if (!(n >= 10 && n <= 600)) throw new Error('pollSec must be between 10 and 600')
     c.pollSec = n
   }
+  if (input.style !== undefined) {
+    if (input.style !== 'simple' && input.style !== 'detailed') throw new Error('style must be "simple" or "detailed"')
+    c.style = input.style
+  }
   const tf = (v: unknown, where: string): string => {
     if (typeof v !== 'string' || !(v in TF_SECONDS)) throw new Error(`${where}: timeframe "${String(v)}" is not one of ${Object.keys(TF_SECONDS).join(', ')}`)
     return v

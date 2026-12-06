@@ -108,6 +108,8 @@ export interface Alert {
   headline: string
   /** Telegram HTML caption, at most 1024 characters. */
   caption: string
+  /** The same alert in plain language (no jargon), used when the config style is "simple". */
+  simple: string
   scene: Scene
 }
 
@@ -115,6 +117,8 @@ export interface BotConfig {
   symbols: BotSymbol[]
   /** Seconds between checks for newly closed bars. */
   pollSec: number
+  /** "simple": short, plain trade calls. "detailed": the full technical caption. */
+  style: 'simple' | 'detailed'
   /** `skipSpent` overrides `eagleSkipSpent` for this watcher: post only signals whose first target is not yet reached. */
   eagle: { tf: string; mode: EagleMode; skipSpent?: boolean }[]
   indibot: { tf: string }[]
@@ -128,6 +132,7 @@ export interface BotConfig {
 export const DEFAULT_CONFIG: BotConfig = {
   symbols: BOT_SYMBOLS,
   pollSec: 30,
+  style: 'simple',
   // 3m and 5m are busy: on gold alone SUPER INDIBOT fires ~16 / ~10 times and Eagle ~26 / ~15 times per trading
   // day, so the fast Eagle watchers post only fresh signals (first target not yet reached)
   eagle: [

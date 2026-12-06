@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Candle } from '../core/types'
-import { CAPTION_LIMIT, captionBlock, captionEagle, captionFootprint, captionIndibot, clipCaption, esc, fmtDiff, fmtPrice, planLines } from './format'
+import { CAPTION_LIMIT, captionBlock, captionEagle, captionFootprint, captionIndibot, clipCaption, esc, fmtDiff, fmtPrice, planLines, simpleBlock, simpleEagle, simpleFootprint, simpleIndibot } from './format'
 import { blockAlerts, buildFpBars, closedOnly, eagleAlerts, FpBuilder, footprintAlerts, indibotAlerts, type Print } from './detect'
 import { redact, sendMessage, sendPhoto } from './telegram'
 import { emptyState, getSince, hasSent, markSent, parseState, prune, setSince } from './state'
@@ -96,6 +96,50 @@ describe('format', () => {
     const late = captionEagle({ ...base, reached: 2, rNow: 1.5 })
     expect(late).toContain('Late')
     expect(late).toContain('TP1–TP2')
+  })
+})
+
+describe('plain-language captions', () => {
+  const plan = { side: 1 as const, entry: 4123.5, stop: 4098.2, targets: [1, 2, 3, 4, 5].map((k) => 4123.5 + k * 25.3) }
+  const eagle = { symbol: 'XAUTUSD' as const, tf: '15m', mode: 'Scalping', confirmedAt: 0, pivotTime: 0, barsSincePivot: 30, plan, now: 4130, rNow: 0.2, reached: 0 }
+
+  it('say what to do, the stop and the targets, shorter than the detailed version and without jargon', () => {
+    const detailed = captionIndibot({ symbol: 'XAUTUSD', tf: '15m', closedAt: 0, plan })
+    const s = simpleIndibot({ symbol: 'XAUTUSD', tf: '15m', closedAt: 0, plan })
+    expect(s).toContain('BUY GOLD')
+    expect(s).toContain('Buy near')
+    expect(s).toContain('Stop loss')
+    expect(s).toContain('4,123.50')
+    expect(s).toContain('4,098.20')
+    expect(s).toContain('(+2 more)') // 5 targets: the first 3 are shown, the rest summarised
+    expect(s.length).toBeLessThan(detailed.length)
+    for (const jargon of ['1R', 'Entry (', 'bar close', 'EMA 11']) expect(s).not.toContain(jargon)
+  })
+
+  it('Eagle: fresh signals say price is near the entry, late ones tell you not to chase', () => {
+    expect(simpleEagle({ ...eagle, reached: 0 })).toContain('still close to the entry')
+    const late = simpleEagle({ ...eagle, reached: 2 })
+    expect(late).toContain('wait for a pullback')
+    expect(simpleEagle({ ...eagle, plan: { ...plan, side: -1, stop: 4150, targets: [4100] } })).toContain('SELL GOLD')
+  })
+
+  it('footprint and block posts explain themselves in one sentence', () => {
+    const fp = { symbol: 'BTCUSD' as const, tf: '5m', closedAt: 0, why: 'x', plan: { ...plan, targets: [4200] }, limit: false, zone: [1, 2] as [number, number] }
+    expect(simpleFootprint({ ...fp, setupLabel: 'Absorption at extreme' })).toContain('absorbed')
+    expect(simpleFootprint({ ...fp, setupLabel: 'Trapped traders' })).toContain('trapped')
+    const b = simpleBlock({ symbol: 'XAUTUSD', tf: '1h', side: 'low', formedAt: 0, top: 3763.22, bottom: 3762.27, lowTfLevel: 3763.1, highTfLevel: 3762.4, price: 3771.41 })
+    expect(b).toContain('support zone')
+    expect(b).toContain('8.19 above')
+    for (const c of [simpleIndibot({ symbol: 'ETHUSD', tf: '1h', closedAt: 0, plan }), simpleEagle(eagle), b]) expect(c.length).toBeLessThanOrEqual(CAPTION_LIMIT)
+  })
+
+  it('every alert carries both versions, and the config picks the style (simple by default)', () => {
+    const a = indibotAlerts('XAUTUSD', '15m', wave(1500, 15), 0)[0]
+    expect(a.simple).toContain('Stop loss')
+    expect(a.caption).toContain('SUPER INDIBOT')
+    expect(parseConfig(undefined).style).toBe('simple')
+    expect(parseConfig({ style: 'detailed' }).style).toBe('detailed')
+    expect(() => parseConfig({ style: 'fancy' })).toThrow(/style/)
   })
 })
 

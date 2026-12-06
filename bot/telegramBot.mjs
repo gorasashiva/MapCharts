@@ -178,6 +178,8 @@ function render(alert) {
 
 const safeName = (k) => k.replace(/[^a-zA-Z0-9._-]+/g, '_')
 
+const captionOf = (alert) => (config.style === 'detailed' ? alert.caption : alert.simple)
+
 let lastSend = 0
 async function deliver(alert) {
   const png = render(alert)
@@ -185,14 +187,14 @@ async function deliver(alert) {
     mkdirSync(OUT_DIR, { recursive: true })
     const base = path.join(OUT_DIR, safeName(alert.key))
     writeFileSync(`${base}.png`, png)
-    writeFileSync(`${base}.txt`, alert.caption)
+    writeFileSync(`${base}.txt`, captionOf(alert))
     log(`[dry-run] ${alert.key}  →  ${path.relative(process.cwd(), base)}.png`)
     return true
   }
   // stay well inside Telegram's per-chat rate limit
   const wait = 1300 - (Date.now() - lastSend)
   if (wait > 0) await sleep(wait)
-  const res = await sendPhoto(creds, png, alert.caption)
+  const res = await sendPhoto(creds, png, captionOf(alert))
   lastSend = Date.now()
   if (!res.ok) {
     log(`send failed for ${alert.key}: ${res.description ?? res.status}`)

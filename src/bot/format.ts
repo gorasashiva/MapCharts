@@ -204,3 +204,67 @@ export function captionBlock(i: BlockCaptionInput): string {
 export function captionOnline(symbols: BotSymbol[], watchers: number): string {
   return `✅ <b>CandL signal bot online</b>\nTracking ${symbols.map((s) => esc(SYMBOL_INFO[s].name)).join(' · ')} — ${watchers} watchers (Eagle Scalping, SUPER INDIBOT, Volume Footprint, 1H/4H blocks).`
 }
+
+// ---------------------------------------------------------------- plain-language captions -----------------------
+// The same levels as the detailed captions above, said the way a person would post a trade: what to do, where the
+// stop is, where the targets are, and one plain sentence on why. No R-multiples, no indicator jargon.
+
+const simpleTargets = (symbol: BotSymbol, plan: TradePlan, max = 3): string => {
+  const shown = plan.targets.slice(0, max).map((t) => `<code>${fmtPrice(symbol, t)}</code>`).join(' · ')
+  return plan.targets.length > max ? `${shown} (+${plan.targets.length - max} more)` : shown
+}
+
+function simpleHead(symbol: BotSymbol, tf: string, plan: TradePlan, entryNote = ''): string[] {
+  const buy = plan.side > 0
+  return [
+    `${dirEmoji(plan.side)} <b>${buy ? 'BUY' : 'SELL'} ${esc(SYMBOL_INFO[symbol].name)}</b> · ${esc(tf)}`,
+    '',
+    `${buy ? 'Buy' : 'Sell'} near <code>${fmtPrice(symbol, plan.entry)}</code>${entryNote}`,
+    `Stop loss <code>${fmtPrice(symbol, plan.stop)}</code>`,
+    `${plan.targets.length > 1 ? 'Targets' : 'Target'} ${simpleTargets(symbol, plan)}`,
+  ]
+}
+
+export function simpleIndibot(i: IndibotCaptionInput): string {
+  const up = i.plan.side > 0
+  return clipCaption([...simpleHead(i.symbol, i.tf, i.plan), '', `Moving averages just turned ${up ? 'bullish' : 'bearish'} on the ${esc(i.tf)} chart.`].join('\n'))
+}
+
+export function simpleEagle(i: EagleCaptionInput): string {
+  const buy = i.plan.side > 0
+  const note =
+    i.reached > 0
+      ? 'Part of this move has already happened, so wait for a pullback instead of chasing it.'
+      : 'Price is still close to the entry.'
+  return clipCaption([...simpleHead(i.symbol, i.tf, i.plan), '', `A swing ${buy ? 'low' : 'high'} was just confirmed on the ${esc(i.tf)} chart. ${note}`].join('\n'))
+}
+
+export function simpleFootprint(i: FootprintCaptionInput): string {
+  const buy = i.plan.side > 0
+  const label = i.setupLabel.toLowerCase()
+  const why = label.includes('absorption')
+    ? `${buy ? 'Sellers' : 'Buyers'} pushed price to the ${buy ? 'low' : 'high'} but the other side absorbed it.`
+    : label.includes('trapped')
+      ? `${buy ? 'Sellers' : 'Buyers'} got trapped at the ${buy ? 'low' : 'high'} and price reversed against them.`
+      : label.includes('stacked')
+        ? `${buy ? 'Buying' : 'Selling'} stacked up strongly and price is retesting that level.`
+        : `Price made a new ${buy ? 'low' : 'high'} but the ${buy ? 'selling' : 'buying'} behind it is fading.`
+  return clipCaption([...simpleHead(i.symbol, i.tf, i.plan, i.limit ? ' (limit order)' : ' (next candle)'), '', why].join('\n'))
+}
+
+export function simpleBlock(i: BlockCaptionInput): string {
+  const res = i.side === 'high'
+  const gap = res ? i.bottom - i.price : i.price - i.top
+  const where = gap >= 0 ? `Price is ${fmtPrice(i.symbol, gap)} ${res ? 'below' : 'above'} it.` : 'Price is inside it right now.'
+  return clipCaption(
+    [
+      `${res ? '🟥' : '🟩'} <b>${esc(SYMBOL_INFO[i.symbol].name)} — new ${res ? 'resistance' : 'support'} zone</b>`,
+      '',
+      `<code>${fmtPrice(i.symbol, i.bottom)}</code> – <code>${fmtPrice(i.symbol, i.top)}</code>`,
+      `The 1H and 4H ${res ? 'highs' : 'lows'} lined up here. ${where}`,
+    ].join('\n'),
+  )
+}
+
+/** The detailed and the plain caption for one alert, built from the same inputs. */
+export const both = <T>(detailed: (i: T) => string, simple: (i: T) => string, input: T): { caption: string; simple: string } => ({ caption: detailed(input), simple: simple(input) })

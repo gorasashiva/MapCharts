@@ -7,7 +7,7 @@ import { computeEagleScalping, EAGLE_DEFAULTS, type EagleMode } from '../overlay
 import { computeSuperIndibot, SUPER_INDIBOT_DEFAULTS } from '../overlays/superIndibotModel.ts'
 import { computeFootprintSignals, FP_SETUP_LABEL, FP_SIGNAL_DEFAULTS, type FpBar, type FpSetup } from '../overlays/footprintSignalsModel.ts'
 import { computeHlBlocks, HL_BLOCKS_DEFAULTS } from '../overlays/hlBlocksModel.ts'
-import { barClose, captionBlock, captionEagle, captionFootprint, captionIndibot } from './format.ts'
+import { barClose, both, captionBlock, captionEagle, captionFootprint, captionIndibot, simpleBlock, simpleEagle, simpleFootprint, simpleIndibot } from './format.ts'
 import { SYMBOL_INFO, TF_SECONDS, type Alert, type BotSymbol, type Scene, type SceneBox, type SceneLine } from './types.ts'
 
 /** Candles whose bar has fully closed at `now`. */
@@ -70,7 +70,7 @@ export function indibotAlerts(symbol: BotSymbol, tf: string, candles: Candle[], 
       time: bar.time,
       side: t.dir,
       headline: `${bull ? 'BUY' : 'SELL'} · SUPER INDIBOT`,
-      caption: captionIndibot({ symbol, tf, closedAt: barClose(bar.time, tfSec), plan }),
+      ...both(captionIndibot, simpleIndibot, { symbol, tf, closedAt: barClose(bar.time, tfSec), plan }),
       scene,
     })
   }
@@ -115,7 +115,7 @@ export function eagleAlerts(symbol: BotSymbol, tf: string, candles: Candle[], mo
       time: conf.time,
       side: s.dir,
       headline: `${buy ? 'BUY' : 'SELL'} · EAGLE SCALPING · ${mode} mode`,
-      caption: captionEagle({ symbol, tf, mode, confirmedAt: barClose(conf.time, tfSec), pivotTime: pivot.time, barsSincePivot: s.confirmedAt - s.index, plan, now, rNow, reached }),
+      ...both(captionEagle, simpleEagle, { symbol, tf, mode, confirmedAt: barClose(conf.time, tfSec), pivotTime: pivot.time, barsSincePivot: s.confirmedAt - s.index, plan, now, rNow, reached }),
       scene,
     })
   }
@@ -216,7 +216,7 @@ export function footprintAlerts(symbol: BotSymbol, tf: string, bars: FpBar[], si
       time: seenAt.time,
       side: t.side,
       headline: `${buy ? 'BUY' : 'SELL'} · FOOTPRINT ${FP_SETUP_LABEL[t.setup].toUpperCase()}`,
-      caption: captionFootprint({ symbol, tf, closedAt: barClose(sig.time, tfSec), setupLabel: FP_SETUP_LABEL[t.setup], why: t.why, plan, limit: t.setup === 'stack', zone: t.zone }),
+      ...both(captionFootprint, simpleFootprint, { symbol, tf, closedAt: barClose(sig.time, tfSec), setupLabel: FP_SETUP_LABEL[t.setup], why: t.why, plan, limit: t.setup === 'stack', zone: t.zone }),
       scene,
     })
   }
@@ -253,7 +253,7 @@ export function blockAlerts(symbol: BotSymbol, tf: string, candles: Candle[], si
       time: z.time,
       side: 0,
       headline: res ? 'NEW 1H/4H HIGH BLOCK · RESISTANCE' : 'NEW 1H/4H LOW BLOCK · SUPPORT',
-      caption: captionBlock({ symbol, tf, side: z.side, formedAt: z.time, top: z.top, bottom: z.bottom, lowTfLevel: z.lowTfLevel, highTfLevel: z.highTfLevel, price, other: otherZ ? { side: otherZ.side, top: otherZ.top, bottom: otherZ.bottom } : undefined }),
+      ...both(captionBlock, simpleBlock, { symbol, tf, side: z.side, formedAt: z.time, top: z.top, bottom: z.bottom, lowTfLevel: z.lowTfLevel, highTfLevel: z.highTfLevel, price, other: otherZ ? { side: otherZ.side, top: otherZ.top, bottom: otherZ.bottom } : undefined }),
       scene,
     })
   }
