@@ -59,6 +59,7 @@ import { dcCprBb, computeDcCprBbModel, drawDcCprBb, type DcCprBbModel } from './
 import { nyFade, computeNyFadeModel, drawNyFade, nyFadeTrades, type NyFadeModel } from './nyFade'
 import { computeVortex } from '../../src/overlays/vortexModel'
 import { eagleScalping, computeEagleScalpingModel, drawEagleScalping, type EagleScalpingModel } from './eagleScalping'
+import { eagleScalpingV2, computeEagleScalpingV2Model, drawEagleScalpingV2, type EagleScalpingV2Model } from './eagleScalpingV2'
 import { superIndibot, computeSuperIndibotModel, drawSuperIndibot, type SuperIndibotModel } from './superIndibot'
 
 // ---- Pine-style helpers (ta.*) ----
@@ -1575,7 +1576,7 @@ function salaarSignals(candles: Candle[], params: Record<string, number>): Signa
  *  leg a full recompute would find, silently freezing the plotted levels.
  *  See lionPivots/lionFindLeg above: the swing search needs pivots from the
  *  full loaded history, not just the last `warmupBars` candles. */
-export const FULL_HISTORY_INDICATOR_IDS = new Set<string>([lionIndicator.id, shadow1sc.id, zigzagFib.id, sessionReversal.id, rangeBreakout.id, renkoFade.id, sessionsIndicator.id, sessionsV2Indicator.id, marketStructure.id, mtfCisd.id, hlBlocks.id, aiTrades.id, bulbArrow.id, flyingCpr.id, tpoFade.id, fvgMid.id, tpoTv.id, tpoStrategy.id, vpFade.id, gannFan.id, bullseyeOf.id, vwapEmaAngle.id, dcCprBb.id, nyFade.id, eagleScalping.id, superIndibot.id])
+export const FULL_HISTORY_INDICATOR_IDS = new Set<string>([lionIndicator.id, shadow1sc.id, zigzagFib.id, sessionReversal.id, rangeBreakout.id, renkoFade.id, sessionsIndicator.id, sessionsV2Indicator.id, marketStructure.id, mtfCisd.id, hlBlocks.id, aiTrades.id, bulbArrow.id, flyingCpr.id, tpoFade.id, fvgMid.id, tpoTv.id, tpoStrategy.id, vpFade.id, gannFan.id, bullseyeOf.id, vwapEmaAngle.id, dcCprBb.id, nyFade.id, eagleScalping.id, eagleScalpingV2.id, superIndibot.id])
 
 const SIGNAL_SOURCES: Record<string, (candles: Candle[], params: Record<string, number>) => Signal[]> = {
   [chotaPanditV3.id]: chotaSignals,
@@ -1749,6 +1750,10 @@ const CANVAS_SOURCES: Record<string, CanvasSource> = {
     compute: computeEagleScalpingModel,
     draw: (g, conv, rect, candles, model) => drawEagleScalping(g, conv, rect, candles, model as EagleScalpingModel),
   },
+  [eagleScalpingV2.id]: {
+    compute: computeEagleScalpingV2Model,
+    draw: (g, conv, rect, candles, model) => drawEagleScalpingV2(g, conv, rect, candles, model as EagleScalpingV2Model),
+  },
   [superIndibot.id]: {
     compute: computeSuperIndibotModel,
     draw: (g, conv, rect, candles, model, ctx) => drawSuperIndibot(g, conv, rect, candles, model as SuperIndibotModel, ctx),
@@ -1815,6 +1820,7 @@ export const CUSTOM_INDICATORS: IndicatorDef[] = [
   dcCprBb,
   nyFade,
   eagleScalping,
+  eagleScalpingV2,
   superIndibot,
   vortex,
 ]
