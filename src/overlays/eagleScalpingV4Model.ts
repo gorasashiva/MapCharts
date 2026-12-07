@@ -151,49 +151,49 @@ export function computeEagleV4(candles: Candle[], options: EagleV4Options): Eagl
     return true
   }
 
-  const signals: EagleV4Signal[] = []
-  let levels: EagleV4Signal | null = null
+  // Each marker carries the bar on which the script draws it: a confirmed pivot c on bar c + side + 1, a provisional
+  // marker on bar k on bar k + 1. Markers are listed in that order, so the last one is the newest.
+  const drawn: { s: EagleV4Signal; at: number }[] = []
 
   // Confirmed pivots: candidate c is confirmed on bar c + side + 1. Sell is pushed before buy, as in the script.
   for (let c = side; c <= n - 2 - side; c++) {
     if (isPivot(highs, c, side, true, n - 2) && htfPivotOk(true, c)) {
-      const s = levelsFor(candles, atrValues, c, -1, options.riskMultiplier, false)
-      signals.push(s)
-      levels = s
+      drawn.push({ s: levelsFor(candles, atrValues, c, -1, options.riskMultiplier, false), at: c + side + 1 })
     }
     if (isPivot(lows, c, side, false, n - 2) && htfPivotOk(false, c)) {
-      const s = levelsFor(candles, atrValues, c, 1, options.riskMultiplier, false)
-      signals.push(s)
-      levels = s
+      drawn.push({ s: levelsFor(candles, atrValues, c, 1, options.riskMultiplier, false), at: c + side + 1 })
     }
   }
 
-  // Provisional edge signal on the newest closed bar (candles[n - 2]); it is evaluated after the confirmed ones.
-  const e = n - 2
-  if (n - 1 > side + 1) {
-    const chartEdge = (isHigh: boolean): boolean => {
-      const arr = isHigh ? highs : lows
-      if (e - side < 0) return false
-      const v = arr[e]
-      for (let j = e - side; j < e; j++) if (isHigh ? arr[j] > v : arr[j] < v) return false
-      return true
-    }
-    const htfEdge = (htf: { bars: Bars; index: number[] } | null, isHigh: boolean): boolean => {
-      if (!htf) return true
-      const last = n - 1
-      return edgeHtfOk(htf.bars, htf.index[last], htf.index[last - 1] === htf.index[last], side, isHigh)
-    }
-    if (chartEdge(true) && htfEdge(htf1, true) && htfEdge(htf2, true)) {
-      const s = levelsFor(candles, atrValues, e, -1, options.riskMultiplier, true)
-      signals.push(s)
-      levels = s
-    }
-    if (chartEdge(false) && htfEdge(htf1, false) && htfEdge(htf2, false)) {
-      const s = levelsFor(candles, atrValues, e, 1, options.riskMultiplier, true)
-      signals.push(s)
-      levels = s
+  // Provisional ("edge") markers, drawn as the script draws them live: each closed bar k that is the extreme of the
+  // last side + 1 bars gets a marker once bar k + 1 opens, and the marker stays. Every bar is checked this way, so a
+  // marker depends only on bars up to k + 1: it never moves or disappears when newer candles arrive.
+  const edgeChart = (k: number, isHigh: boolean): boolean => {
+    const arr = isHigh ? highs : lows
+    if (k - side < 0) return false
+    const v = arr[k]
+    for (let j = k - side; j < k; j++) if (isHigh ? arr[j] > v : arr[j] < v) return false
+    return true
+  }
+  const edgeHtf = (htf: { bars: Bars; index: number[] } | null, k: number, isHigh: boolean): boolean => {
+    if (!htf) return true
+    return edgeHtfOk(htf.bars, htf.index[k + 1], htf.index[k] === htf.index[k + 1], side, isHigh)
+  }
+  for (let k = side + 1; k <= n - 2; k++) {
+    for (const isHigh of [true, false]) {
+      if (edgeChart(k, isHigh) && edgeHtf(htf1, k, isHigh) && edgeHtf(htf2, k, isHigh)) {
+        drawn.push({ s: levelsFor(candles, atrValues, k, isHigh ? -1 : 1, options.riskMultiplier, true), at: k + 1 })
+      }
     }
   }
+
+  // Same bar and direction as a confirmed marker: the script shows one arrow there, the provisional one.
+  const provisionalKeys = new Set(drawn.filter((d) => d.s.provisional).map((d) => `${d.s.index}|${d.s.dir}`))
+  const ordered = drawn
+    .filter((d) => d.s.provisional || !provisionalKeys.has(`${d.s.index}|${d.s.dir}`))
+    .sort((a, b) => a.at - b.at)
+  const signals = ordered.map((d) => d.s)
+  const levels = signals.length ? signals[signals.length - 1] : null
 
   return { pivotSide: side, signals, levels }
 }

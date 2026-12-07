@@ -244,10 +244,12 @@ export function computeEagleV2(candles: Candle[], o: EagleV2Options): EagleV2Res
     if (cnt > 0 && !(d !== stored[cnt - 1].d && t - stored[cnt - 1].t >= spacingMs)) return
     stored.push({ t, b, d, p })
   }
-  const evalRange = (fromC: number, nowIdx: number, offset: number): void => {
+  // The arrow offset is anchored to the signal's own bar (ATR at c+1), so a stored arrow never moves when later
+  // candles arrive. Using the newest bar's ATR made every arrow shift with each new candle.
+  const evalRange = (fromC: number, nowIdx: number): void => {
     for (let c = Math.max(0, fromC); c <= nowIdx; c++) {
-      if (isSignal(F, c, nowIdx, HALF, true, use1, use2)) store(F.t[c], c, -1, F.h[c] + offset)
-      if (isSignal(F, c, nowIdx, HALF, false, use1, use2)) store(F.t[c], c, 1, F.l[c] - offset)
+      if (isSignal(F, c, nowIdx, HALF, true, use1, use2)) store(F.t[c], c, -1, F.h[c] + offsetAt(c + 1))
+      if (isSignal(F, c, nowIdx, HALF, false, use1, use2)) store(F.t[c], c, 1, F.l[c] - offsetAt(c + 1))
     }
   }
   const startShift = (rates: number, sv13: number): number => {
@@ -261,7 +263,7 @@ export function computeEagleV2(candles: Candle[], o: EagleV2Options): EagleV2Res
     const rates = b0 + 1
     if (rates >= LEN + 10) {
       const sv13 = o.showBars > 0 && o.showBars < rates ? o.showBars : rates - 1
-      evalRange(b0 - startShift(rates, sv13), b0 - 1, offsetAt(b0))
+      evalRange(b0 - startShift(rates, sv13), b0 - 1)
     }
   } else {
     // Bar by bar: each closed bar is evaluated when the next one opens, as the script does live.
@@ -269,7 +271,7 @@ export function computeEagleV2(candles: Candle[], o: EagleV2Options): EagleV2Res
     for (let k = lo; k <= n - 2; k++) {
       const b0 = k + 1
       const rates = b0 + 1
-      if (rates >= LEN + 10) evalRange(b0 - startShift(rates, HALF + 5), k, offsetAt(b0))
+      if (rates >= LEN + 10) evalRange(b0 - startShift(rates, HALF + 5), k)
     }
   }
 

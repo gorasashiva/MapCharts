@@ -90,19 +90,25 @@ describe('Eagle Scalping V4 model (1.txt)', () => {
   const candles = wave(1200)
   const opts = { ...EAGLE_V4_DEFAULTS, intervalMs: FIVE_MIN }
 
-  it('finds confirmed pivots that are confirmed inside the data', () => {
+  it('draws markers on bars that qualify, each once the next bar has opened', () => {
     const r = computeEagleV4(candles, { ...opts, mode: 'Scalping', useHtf: false })
-    const confirmed = r.signals.filter((s) => !s.provisional)
-    expect(confirmed.length).toBeGreaterThan(3)
-    for (const s of confirmed) {
+    expect(r.signals.length).toBeGreaterThan(3)
+    for (const s of r.signals) {
       expect(s.index).toBeGreaterThanOrEqual(r.pivotSide)
-      expect(s.index + r.pivotSide + 1).toBeLessThanOrEqual(candles.length - 1)
+      expect(s.index + 1).toBeLessThanOrEqual(candles.length - 1)
     }
   })
 
-  it('marks the provisional edge signal on the newest closed bar only', () => {
-    const r = computeEagleV4(candles, { ...opts, mode: 'Aggressive', useHtf: false })
-    for (const s of r.signals.filter((x) => x.provisional)) expect(s.index).toBe(candles.length - 2)
+  it('never moves or removes a marker when newer candles arrive (no repaint)', () => {
+    const key = (s: { index: number; dir: number; entry: number; stop: number }) => `${s.index}|${s.dir}|${s.entry}|${s.stop}`
+    for (const useHtf of [false, true]) {
+      let prev: Set<string> | null = null
+      for (let N = 400; N < 460; N++) {
+        const cur = new Set(computeEagleV4(candles.slice(0, N), { ...opts, mode: 'Aggressive', useHtf }).signals.map(key))
+        if (prev) for (const k of prev) expect(cur.has(k)).toBe(true)
+        prev = cur
+      }
+    }
   })
 
   it('takes the displayed levels from the newest signal, with the stop on the correct side', () => {
