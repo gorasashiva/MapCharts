@@ -30,12 +30,14 @@
 //       history. Response: {symbol, from, to, sessions: [[startMs, endMs]...]
 //       clipped to the range, prints: [[timeMs, price, qtyBase, side]...]}.
 //   GET /tape/status
+import { createReadStream } from 'node:fs'
 import { createServer } from 'node:http'
+import { createInterface } from 'node:readline'
 import { appendFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { gunzip, gzip } from 'node:zlib'
-import { buildClusters, perDayThreshold } from '../src/overlays/takerOrders.ts'
+import { createGunzip, gunzip, gzip } from 'node:zlib'
+import { ClusterBuilder, perDayThreshold } from '../src/overlays/takerOrders.ts'
 
 const SYMBOLS = (process.env.TAPE_SYMBOLS ?? 'XAUTUSD,BTCUSD,ETHUSD')
   .split(',')
@@ -252,53 +254,157 @@ async function compressClosedDays() {
 }
 
 // ----- serving ----------------------------------------------------------------
+/** Calls onLine for each line of a (possibly gzipped) file, streamed — a day of BTC prints never sits in memory as one string. */
+async function eachLine(file, gz, onLine) {
+  try {
+    await stat(file)
+  } catch {
+    return
+  }
+  const raw = createReadStream(file)
+  const input = gz ? raw.pipe(createGunzip()) : raw
+  if (gz) raw.on('error', (e) => input.destroy(e))
+  try {
+    for await (const line of createInterface({ input, crlfDelay: Infinity })) onLine(line)
+  } catch {
+    /* unreadable or cut-short file: keep what was read */
+  }
+}
+
 /** Parsed prints of one day file, filtered to [fromUs, toUs]. */
 async function readDay(sym, key, fromUs, toUs) {
   // oldest part first: the gzipped day, one being compressed, prints that arrived after
   const base = path.join(symDir(sym), `${key}.ndjson`)
-  let text = ''
-  try {
-    text += (await gunzipAsync(await readFile(`${base}.gz`))).toString('utf8')
-  } catch {}
-  for (const f of [`${base}.compressing`, base]) {
-    try {
-      text += await readFile(f, 'utf8')
-    } catch {}
-  }
-  if (!text) return []
   const out = []
-  for (const line of text.split('\n')) {
-    if (!line) continue
+  const onLine = (line) => {
+    if (!line) return
     let r
     try {
       r = JSON.parse(line)
     } catch {
-      continue // a line cut short by a crash
+      return // a line cut short by a crash
     }
     const tUs = r[0]
-    if (tUs < fromUs || tUs > toUs) continue
+    if (tUs < fromUs || tUs > toUs) return
     out.push({ tUs, price: r[1], qty: r[2], side: r[3] > 0 ? 'buy' : 'sell' })
   }
+  await eachLine(`${base}.gz`, true, onLine)
+  await eachLine(`${base}.compressing`, false, onLine)
+  await eachLine(base, false, onLine)
   return out
 }
 
-/** Closed days never change: cache their clusters (not 'separate' — one per print is too many to hold). */
+// Day clusters are cached, but only each day's largest KEEP_PER_DAY: the auto filter needs the
+// ~perDay × days largest of a range (at most 20 × 31 = 620), and keeping every small cluster with
+// its price levels is what used to run the recorder out of memory (~90 MB per BTC day).
+// A finished day is cached until evicted; today for TODAY_TTL_MS, as it is still growing.
+const KEEP_PER_DAY = 1000
+const DAY_CACHE_MAX = 40
+const TODAY_TTL_MS = 60_000
+/** @type {Map<string, {clusters: any[], until: number}>} */
 const dayCache = new Map()
-const DAY_CACHE_MAX = 60
+/** @type {Map<string, Promise<any[]>>} builds in progress, shared by concurrent requests */
+const building = new Map()
+// One day is parsed at a time: concurrent requests (Big + Deep Trades, several charts, replay)
+// otherwise each hold a parsed day at once.
+let buildChain = Promise.resolve()
+function oneAtATime(fn) {
+  const p = buildChain.then(fn, fn)
+  buildChain = p.catch(() => {})
+  return p
+}
+
+/** Larger first; equal sizes in time order (matches a stable sort of time-ordered clusters). */
+const bySize = (a, b) => b.qty - a.qty || a.time - b.time
+
+/**
+ * The day's KEEP_PER_DAY largest clusters, in time order. Prints go into compact columns (~25 bytes
+ * each; a BTC day is ~570k), are fed to the builder in time order, and only a running top list of
+ * clusters is held — never the whole day's clusters with their price levels.
+ */
+async function largestClustersOfDay(sym, key, mode) {
+  let cap = 1 << 16
+  let n = 0
+  let t = new Float64Array(cap)
+  let px = new Float64Array(cap)
+  let q = new Float64Array(cap)
+  let sd = new Int8Array(cap)
+  const onLine = (line) => {
+    if (!line) return
+    let r
+    try {
+      r = JSON.parse(line)
+    } catch {
+      return // a line cut short by a crash
+    }
+    if (n === cap) {
+      cap *= 2
+      const grow = (a, A) => {
+        const b = new A(cap)
+        b.set(a)
+        return b
+      }
+      t = grow(t, Float64Array)
+      px = grow(px, Float64Array)
+      q = grow(q, Float64Array)
+      sd = grow(sd, Int8Array)
+    }
+    t[n] = r[0]
+    px[n] = r[1]
+    q[n] = r[2]
+    sd[n] = r[3] > 0 ? 1 : -1
+    n++
+  }
+  const base = path.join(symDir(sym), `${key}.ndjson`)
+  await eachLine(`${base}.gz`, true, onLine)
+  await eachLine(`${base}.compressing`, false, onLine)
+  await eachLine(base, false, onLine)
+
+  const order = new Uint32Array(n)
+  let sorted = true
+  for (let i = 0; i < n; i++) {
+    order[i] = i
+    if (i && t[i] < t[i - 1]) sorted = false
+  }
+  if (!sorted) order.sort((a, b) => t[a] - t[b] || a - b)
+
+  let kept = []
+  let floor = 0
+  const keep = (c) => {
+    if (c.qty < floor) return
+    kept.push(c)
+    if (kept.length >= 2 * KEEP_PER_DAY) {
+      kept = kept.sort(bySize).slice(0, KEEP_PER_DAY)
+      floor = kept[kept.length - 1].qty
+    }
+  }
+  const b = new ClusterBuilder(mode)
+  for (let k = 0; k < n; k++) {
+    const i = order[k]
+    for (const c of b.push({ tUs: t[i], price: px[i], qty: q[i], side: sd[i] > 0 ? 'buy' : 'sell' })) keep(c)
+  }
+  for (const c of b.flush()) keep(c)
+  return kept.sort(bySize).slice(0, KEEP_PER_DAY).sort((a, b) => a.time - b.time)
+}
 
 async function clustersForDay(sym, key, mode, fromUs, toUs) {
-  const cacheable = key < dayKey(Date.now()) && mode !== 'separate'
   const inRange = (c) => c.time * 1000 >= fromUs && c.time * 1000 <= toUs
   const ck = `${sym}|${key}|${mode}`
-  if (cacheable && dayCache.has(ck)) return dayCache.get(ck).filter(inRange)
-  const dayStartUs = Date.parse(`${key}T00:00:00Z`) * 1000
-  const prints = await readDay(sym, key, cacheable ? dayStartUs : fromUs, cacheable ? dayStartUs + DAY_MS * 1000 : toUs)
-  prints.sort((a, b) => a.tUs - b.tUs)
-  const clusters = buildClusters(prints, mode)
-  if (!cacheable) return clusters
-  dayCache.set(ck, clusters)
-  if (dayCache.size > DAY_CACHE_MAX) dayCache.delete(dayCache.keys().next().value)
-  return clusters.filter(inRange)
+  const hit = dayCache.get(ck)
+  if (hit && hit.until > Date.now()) return hit.clusters.filter(inRange)
+  let p = building.get(ck)
+  if (!p) {
+    p = oneAtATime(async () => {
+      const clusters = await largestClustersOfDay(sym, key, mode)
+      const today = key >= dayKey(Date.now())
+      dayCache.delete(ck)
+      dayCache.set(ck, { clusters, until: today ? Date.now() + TODAY_TTL_MS : Infinity })
+      if (dayCache.size > DAY_CACHE_MAX) dayCache.delete(dayCache.keys().next().value)
+      return clusters
+    }).finally(() => building.delete(ck))
+    building.set(ck, p)
+  }
+  return (await p).filter(inRange)
 }
 
 async function handleClusters(q) {
