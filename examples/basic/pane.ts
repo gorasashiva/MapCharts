@@ -1348,6 +1348,11 @@ export class ChartPane {
     return this.bigTrades.getOptions()
   }
 
+  /** Size Big Trades filters by right now (the auto threshold while Auto filter is on). */
+  getBigTradesMinVolume(): number {
+    return this.bigTrades.effectiveMinVolume()
+  }
+
   applyBigTradesOption(patch: Partial<BigTradesOptions>): void {
     this.bigTrades.setOptions(patch)
     this.state.bigTradesOptions = { ...(this.state.bigTradesOptions ?? {}), ...patch }

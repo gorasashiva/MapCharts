@@ -1180,16 +1180,31 @@ function openBigTradesSettings(p: ChartPane): void {
     ['upperWick', 'Upper wick'],
     ['lowerWick', 'Lower wick'],
   ], (v) => p.applyBigTradesOption({ priceLocation: v as BigTradesOptions['priceLocation'] }))
-  const minVolInput = modalNumField(modal, 'Min volume', opts.minVolume, 0, 100_000, 1, (v) => p.applyBigTradesOption({ minVolume: v }))
-  const maxVolInput = modalNumField(modal, 'Max volume (0 = none)', opts.maxVolume, 0, 1_000_000, 1, (v) => p.applyBigTradesOption({ maxVolume: v }))
-  minVolInput.disabled = opts.autoFilter
-  maxVolInput.disabled = opts.autoFilter
+  // Typing a size switches Auto filter off (it would override the size); the label shows the size Auto filter uses meanwhile.
+  let autoCheck: HTMLInputElement | null = null
   let intensitySelect: HTMLSelectElement | null = null
-  modalCheckField(modal, 'Auto filter', opts.autoFilter, (v) => {
+  const manual = (patch: Partial<BigTradesOptions>): void => {
+    if (p.getBigTradesOptions().autoFilter) {
+      p.applyBigTradesOption({ autoFilter: false })
+      if (autoCheck) autoCheck.checked = false
+      if (intensitySelect) intensitySelect.disabled = true
+    }
+    p.applyBigTradesOption(patch)
+    showAuto()
+  }
+  const minVolInput = modalNumField(modal, 'Min volume', opts.minVolume, 0, 100_000, 1, (v) => manual({ minVolume: v }))
+  modalNumField(modal, 'Max volume (0 = none)', opts.maxVolume, 0, 1_000_000, 1, (v) => manual({ maxVolume: v }))
+  const minVolLabel = minVolInput.parentElement?.querySelector('.field-label') ?? null
+  const showAuto = (): void => {
+    if (!minVolLabel) return
+    const o = p.getBigTradesOptions()
+    const eff = p.getBigTradesMinVolume()
+    minVolLabel.textContent = o.autoFilter && eff !== o.minVolume ? `Min volume (auto now ${eff.toLocaleString(undefined, { maximumFractionDigits: 1 })})` : 'Min volume'
+  }
+  autoCheck = modalCheckField(modal, 'Auto filter', opts.autoFilter, (v) => {
     p.applyBigTradesOption({ autoFilter: v })
-    minVolInput.disabled = v
-    maxVolInput.disabled = v
     if (intensitySelect) intensitySelect.disabled = !v
+    showAuto()
   })
   intensitySelect = modalSelectField(modal, 'Intensity', opts.intensity, [
     ['low', 'Low ≈ 20/day'],
@@ -1197,6 +1212,9 @@ function openBigTradesSettings(p: ChartPane): void {
     ['strong', 'Strong ≈ 5/day'],
   ], (v) => p.applyBigTradesOption({ intensity: v as BigTradesOptions['intensity'] }))
   intensitySelect.disabled = !opts.autoFilter
+  showAuto()
+  // the auto threshold arrives with the recorded tape
+  window.setTimeout(showAuto, 1500)
   modalNumField(modal, 'Days to load', opts.daysToLoad, 1, 31, 1, (v) => p.applyBigTradesOption({ daysToLoad: v }))
 
   modal.appendChild(el('div', { class: 'modal-head' }, 'Appearance'))
