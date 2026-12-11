@@ -3,7 +3,9 @@
 // snapshots to the chart (examples/basic/theMapV3.ts computes the locked levels from them).
 //
 // Why it exists: CBOE's free delayed-quotes feed has no CORS headers (a browser can't read
-// it) and keeps no history, so the chart needs a copy saved on a schedule.
+// it) and keeps no history, so the chart needs a copy saved on a schedule. When CBOE refuses
+// (it has blocked automated requests since 20 Nov 2026) the chain comes from Nasdaq's public
+// quote API instead; each snapshot records its `source`.
 //
 //   node recorder/mapRecorder.mjs          (Node 22.18+: imports a .ts file)
 //
@@ -36,6 +38,7 @@ import { createServer } from 'node:http'
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { dueJobs, nyParts, nyTime, optionExpiryMs, prevNyWeekday, sessionDate } from '../src/overlays/nyClock.ts'
+import { nasdaqUnderlying, parseNasdaqChain } from '../src/overlays/nasdaqChain.ts'
 
 const UNDERLYINGS = (process.env.MAP_UNDERLYINGS ?? 'GLD')
   .split(',')
@@ -45,6 +48,9 @@ const DIR = path.resolve(process.env.MAP_DIR ?? 'map-data')
 const PORT = Number(process.env.MAP_PORT ?? 8788)
 const RETAIN_DAYS = Number(process.env.MAP_RETAIN_DAYS ?? 400)
 const CBOE = 'https://cdn.cboe.com/api/global/delayed_quotes/options'
+// Fallback since CBOE's feed went behind Cloudflare bot protection (20 Nov 2026): same OCC open
+// interest and volume, IV solved from the option prices (src/overlays/nasdaqChain.ts).
+const NASDAQ = 'https://api.nasdaq.com/api/quote'
 const DELTA = 'https://api.india.delta.exchange'
 const DELTA_GOLD = ['XAUTUSD', 'PAXGUSD']
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36'
@@ -146,8 +152,8 @@ function parseSymbol(u, sym) {
   return [optionExpiryMs(`20${m[1]}-${m[2]}-${m[3]}`), m[4] === 'C' ? 1 : 0, Number(m[5]) / 1000]
 }
 
-async function takeSnapshot(u, kind, nyDate, late) {
-  const now = Date.now()
+/** Chain from CBOE: {rows, underlying} (IV as CBOE publishes it). */
+async function chainCboe(u, now) {
   const d = (await getJSON(`${CBOE}/${u}.json`)).data
   if (!d || !Array.isArray(d.options) || !d.options.length) throw new Error('empty chain')
   const rows = []
@@ -156,6 +162,35 @@ async function takeSnapshot(u, kind, nyDate, late) {
     if (!s || s[0] <= now || s[0] - now > KEEP_EXPIRY_MS) continue
     rows.push([s[0], s[1], s[2], Number(o.open_interest) || 0, Number(o.iv) || 0, Number(o.volume) || 0])
   }
+  return { rows, underlying: { price: Number(d.current_price) || 0, prevClose: Number(d.prev_day_close) || 0 } }
+}
+
+/** Chain from Nasdaq's public quote API: {rows, underlying} (IV solved from option prices). */
+async function chainNasdaq(u, nyDate, now) {
+  const info = (await getJSON(`${NASDAQ}/${u}/info?assetclass=etf`)).data
+  const und = info && nasdaqUnderlying(info, nyDate, now)
+  if (!und) throw new Error('no underlying quote')
+  const table = (
+    await getJSON(`${NASDAQ}/${u}/option-chain?assetclass=etf&limit=10000&fromdate=all&todate=undefined&excode=oprac&callput=callput&money=all&type=all`)
+  ).data?.table
+  if (!Array.isArray(table?.rows) || !table.rows.length) throw new Error('empty chain')
+  const rows = parseNasdaqChain(table.rows, und).filter((r) => r[0] > now && r[0] - now <= KEEP_EXPIRY_MS)
+  return { rows, underlying: { price: und.price, prevClose: und.prevClose } }
+}
+
+async function takeSnapshot(u, kind, nyDate, late) {
+  const now = Date.now()
+  let chain = null
+  let source = 'cboe'
+  try {
+    chain = await chainCboe(u, now)
+    if (!chain.rows.length) throw new Error('no live contracts')
+  } catch (err) {
+    log(`${u} CBOE failed (${String(err?.message ?? err).slice(0, 80)}), using Nasdaq`)
+    source = 'nasdaq'
+    chain = await chainNasdaq(u, nyDate, now)
+  }
+  const { rows } = chain
   if (!rows.length) throw new Error('no live contracts')
   const delta = {}
   await Promise.all(
@@ -175,7 +210,8 @@ async function takeSnapshot(u, kind, nyDate, late) {
     nyDate,
     time: now,
     late,
-    underlying: { price: Number(d.current_price) || 0, prevClose: Number(d.prev_day_close) || 0 },
+    source,
+    underlying: chain.underlying,
     delta,
     rows,
   }
@@ -185,7 +221,7 @@ async function takeSnapshot(u, kind, nyDate, late) {
   list.push({ id, kind, nyDate, time: now, late })
   list.sort((a, b) => a.time - b.time)
   index.set(u, list)
-  log(`${u} ${id}${late ? ' (late)' : ''}: ${rows.length} contracts, ${u} ${snap.underlying.price}`)
+  log(`${u} ${id}${late ? ' (late)' : ''}: ${rows.length} contracts from ${source}, ${u} ${snap.underlying.price}`)
 }
 
 function doneFor(u) {
