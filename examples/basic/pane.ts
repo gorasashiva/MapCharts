@@ -298,6 +298,12 @@ const LIVE_ONLY_TOOLS = new Set(['tradeRain', 'buySellPoll', 'dominanceV2', 'dep
 
 /** Deep Trades has no days-to-load setting of its own; it loads this much recorded tape. */
 const DEEP_TRADES_HISTORY_DAYS = 3
+/**
+ * Bar replay loads recorded tape for the days before the cursor (same length as live) plus this much
+ * past it, so stepping forward reuses the load until the cursor passes its end. Markers after the
+ * cursor are hidden by the overlays' cutoff.
+ */
+const REPLAY_TAPE_AHEAD_MS = 6 * 3_600_000
 /** Option changes that alter which recorded clusters qualify — they refetch the history. */
 const BIG_TRADES_HISTORY_KEYS: (keyof BigTradesOptions)[] = ['autoFilter', 'intensity', 'minVolume', 'calculationMode', 'daysToLoad']
 const DEEP_TRADES_HISTORY_KEYS: (keyof DeepTradesOptions)[] = ['autoFilter', 'intensity', 'minVolume', 'hollowMinCount']
@@ -450,6 +456,8 @@ export class ChartPane {
   private tradeUnsub: (() => void) | null = null
   /** Bumped per request so a slow recorded-tape fetch can't overwrite a newer one. */
   private tapeGen = { big: 0, deep: 0 }
+  /** Recorded-tape window each overlay last asked for: anchor = the moment it was loaded up to (cursor or now). */
+  private tapeWin: { big: { anchor: number; to: number } | null; deep: { anchor: number; to: number } | null } = { big: null, deep: null }
   private signals: Signal[] = []
   private signalsVersion = 0
   /** Canvas-drawn indicators (see CanvasSource) and their models for the current candles. */
@@ -1465,16 +1473,38 @@ export class ChartPane {
    * Resolves to "no history" when no recorder is reachable — the tools then
    * show live trades only, as before.
    */
+  /** Where recorded tape is loaded up to: the replay cursor bar's close while replaying, else now. */
+  private tapeAnchor(): number {
+    const c = this.candles
+    if (this.replayFull && c.length) return Math.min(Date.now(), c[c.length - 1].time + INTERVAL_MS[this.state.interval])
+    return Date.now()
+  }
+
+  /** [from, to] of recorded tape covering `days` up to the anchor (in replay, a little past it). */
+  private tapeRange(which: 'big' | 'deep', days: number): { from: number; to: number } {
+    const anchor = this.tapeAnchor()
+    const to = this.replayFull ? Math.min(Date.now(), anchor + REPLAY_TAPE_AHEAD_MS) : anchor
+    this.tapeWin[which] = { anchor, to }
+    return { from: anchor - days * 86_400_000, to }
+  }
+
+  /** Bar replay moved: reload recorded tape when the cursor leaves the loaded window. */
+  private syncReplayTape(): void {
+    const at = this.tapeAnchor()
+    const stale = (w: { anchor: number; to: number } | null): boolean => !w || at > w.to || at < w.anchor - REPLAY_TAPE_AHEAD_MS
+    if (this.state.bigTrades && stale(this.tapeWin.big)) void this.loadTapeHistory('big')
+    if (this.state.deepTrades && stale(this.tapeWin.deep)) void this.loadTapeHistory('deep')
+  }
+
   private async loadTapeHistory(which: 'big' | 'deep' | 'both' = 'both'): Promise<void> {
     const symbol = this.state.symbol
-    const now = Date.now()
     const jobs: Promise<void>[] = []
     if (which !== 'deep' && this.state.bigTrades) {
       const gen = ++this.tapeGen.big
       const o = this.bigTrades.getOptions()
       const filter = o.autoFilter ? { perDay: INTENSITY_PER_DAY[o.intensity] } : { min: o.minVolume }
       jobs.push(
-        fetchTapeHistory(symbol, { from: now - o.daysToLoad * 86_400_000, to: now, mode: o.calculationMode, ...filter }).then((h) => {
+        fetchTapeHistory(symbol, { ...this.tapeRange('big', o.daysToLoad), mode: o.calculationMode, ...filter }).then((h) => {
           if (gen === this.tapeGen.big && symbol === this.state.symbol && this.state.bigTrades) this.bigTrades.setHistory(h)
         }),
       )
@@ -1484,7 +1514,7 @@ export class ChartPane {
       const o = this.deepTrades.getOptions()
       const filter = o.autoFilter ? { perDay: INTENSITY_PER_DAY[o.intensity] } : { min: o.minVolume }
       jobs.push(
-        fetchTapeHistory(symbol, { from: now - DEEP_TRADES_HISTORY_DAYS * 86_400_000, to: now, mode: 'cumulative', ...filter }).then((h) => {
+        fetchTapeHistory(symbol, { ...this.tapeRange('deep', DEEP_TRADES_HISTORY_DAYS), mode: 'cumulative', ...filter }).then((h) => {
           if (gen === this.tapeGen.deep && symbol === this.state.symbol && this.state.deepTrades) this.deepTrades.setHistory(h)
         }),
       )
@@ -2360,6 +2390,7 @@ export class ChartPane {
     else for (let i = this.candles.length; i < n; i++) this.candles.push(full[i])
     this.pushCandles()
     this.engine.setReplayCursor(Number.MAX_SAFE_INTEGER) // last bar; pins it into view
+    this.syncReplayTape()
   }
 
   /** Leave replay and restore the full (live-updated) series. */
@@ -2371,6 +2402,7 @@ export class ChartPane {
     this.engine.setReplayCursor(null)
     this.setLiveOnlyPaused(false)
     this.pushCandles()
+    void this.loadTapeHistory() // back to the tape up to now
   }
 
   /** True while bar replay is showing a clipped series. */
