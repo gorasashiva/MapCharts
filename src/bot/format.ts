@@ -83,6 +83,16 @@ export interface IndibotCaptionInput {
   /** Time the signal bar CLOSED (ms). */
   closedAt: number
   plan: TradePlan
+  /** The previous posted signal, closed by this one: its result is shown as profit / loss. */
+  prev?: { side: 1 | -1; entry: number; closedAt: number }
+}
+
+/** "Last signal SELL @ 4,201.30 (11 Dec 10:15 IST) → this one: +5.20 (+0.12%) ✅" */
+export function prevSignalLine(i: IndibotCaptionInput): string | null {
+  if (!i.prev) return null
+  const pts = i.prev.side * (i.plan.entry - i.prev.entry)
+  const mark = pts > 0 ? '✅ profit' : pts < 0 ? '❌ loss' : 'flat'
+  return `Last signal ${dirWord(i.prev.side)} @ <code>${fmtPrice(i.symbol, i.prev.entry)}</code> (${fmtTime(i.prev.closedAt)}) closed <b>${fmtDiff(i.symbol, pts)}</b> (${fmtPct(pts, i.prev.entry)}) ${mark}`
 }
 
 export function captionIndibot(i: IndibotCaptionInput): string {
@@ -96,6 +106,8 @@ export function captionIndibot(i: IndibotCaptionInput): string {
     '',
     `⏱ ${fmtTime(i.closedAt)} · ${up ? 'bullish' : 'bearish'} ribbon flip`,
   ]
+  const prev = prevSignalLine(i)
+  if (prev) lines.push('', prev)
   return clipCaption(lines.join('\n'))
 }
 
@@ -201,8 +213,8 @@ export function captionBlock(i: BlockCaptionInput): string {
 }
 
 /** One-line status message the bot posts when it starts. */
-export function captionOnline(symbols: BotSymbol[], watchers: number): string {
-  return `✅ <b>CandL signal bot online</b>\nTracking ${symbols.map((s) => esc(SYMBOL_INFO[s].name)).join(' · ')} — ${watchers} watchers (Eagle Scalping, SUPER INDIBOT, Volume Footprint, 1H/4H blocks).`
+export function captionOnline(symbols: BotSymbol[], watchers: number, kinds: string[] = ['SUPER INDIBOT']): string {
+  return `✅ <b>CandL signal bot online</b>\nTracking ${symbols.map((s) => esc(SYMBOL_INFO[s].name)).join(' · ')} — ${watchers} watchers (${kinds.map(esc).join(', ')}).`
 }
 
 // ---------------------------------------------------------------- plain-language captions -----------------------
@@ -227,7 +239,8 @@ function simpleHead(symbol: BotSymbol, tf: string, plan: TradePlan, entryNote = 
 
 export function simpleIndibot(i: IndibotCaptionInput): string {
   const up = i.plan.side > 0
-  return clipCaption([...simpleHead(i.symbol, i.tf, i.plan), '', `Moving averages just turned ${up ? 'bullish' : 'bearish'} on the ${esc(i.tf)} chart.`].join('\n'))
+  const prev = prevSignalLine(i)
+  return clipCaption([...simpleHead(i.symbol, i.tf, i.plan), '', `Moving averages just turned ${up ? 'bullish' : 'bearish'} on the ${esc(i.tf)} chart.`, ...(prev ? ['', prev] : [])].join('\n'))
 }
 
 export function simpleEagle(i: EagleCaptionInput): string {

@@ -81,6 +81,20 @@ export function parseConfig(input: unknown): BotConfig {
     } else throw new Error('blocks must be null or {"tf": "1h"}')
   }
   if (input.eagleSkipSpent !== undefined) c.eagleSkipSpent = Boolean(input.eagleSkipSpent)
+  if (input.summary !== undefined) {
+    if (input.summary === null) c.summary = null
+    else if (isObj(input.summary)) {
+      const time = input.summary.time ?? DEFAULT_CONFIG.summary?.time
+      const zone = input.summary.timeZone ?? DEFAULT_CONFIG.summary?.timeZone
+      if (typeof time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new Error(`summary: time "${String(time)}" must be HH:MM (24-hour)`)
+      try {
+        new Intl.DateTimeFormat('en-US', { timeZone: String(zone) })
+      } catch {
+        throw new Error(`summary: timeZone "${String(zone)}" is not a valid time zone (e.g. America/New_York)`)
+      }
+      c.summary = { time, timeZone: String(zone) }
+    } else throw new Error('summary must be null or {"time": "17:55", "timeZone": "America/New_York"}')
+  }
   return c
 }
 

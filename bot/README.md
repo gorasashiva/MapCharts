@@ -4,12 +4,14 @@ Posts signals for **gold (XAUT), BTC and ETH only** to a **private** Telegram ch
 short caption with the entry, stop and targets. It reads the same indicator code the chart uses, so what it posts is
 what you would see on the chart.
 
-| Alert | Source | What the post shows |
-|---|---|---|
-| 🦅 Eagle Scalping | confirmed swing pivots, per mode and timeframe | BUY / SELL, entry (pivot close), ATR stop, TP1–TP5, and whether price already ran past them |
-| 🤖 SUPER INDIBOT | EMA 11 / EMA 34 crossover | BUY / SELL at the bar close, ATR stop, TP1–TP4 |
-| 👣 Volume Footprint | absorption / trapped-trader setups from the recorded trade tape | BUY / SELL, entry, stop, target, the signal bar's footprint ladder and delta strip |
-| 🧱 1H/4H blocks | high / low confluence zones | the newly formed support or resistance zone, the two aligned levels, the nearest block on the other side |
+By default it posts **SUPER INDIBOT only**:
+
+| Message | What it shows |
+|---|---|
+| 🤖 SUPER INDIBOT signal | BUY / SELL at the bar close (EMA 11 / EMA 34 crossover), ATR stop, targets, and the profit / loss of the previous signal, treated as held until this one |
+| 📊 Daily results | once a day just before gold's new session (17:55 New York): per market, signals closed, how many were profitable and lost, win %, points captured, and the trade still open |
+
+Eagle Scalping pivots, Volume Footprint setups and 1H/4H blocks still work and can be turned back on in the config.
 
 ## One-time setup
 
@@ -33,18 +35,19 @@ Copy `bot/config.example.json` to `bot/config.json` and edit it (the file is git
 {
   "symbols": ["XAUTUSD", "BTCUSD", "ETHUSD"],
   "pollSec": 30,
-  "eagle": [
-    { "tf": "3m", "mode": "Aggressive", "skipSpent": true },
-    { "tf": "5m", "mode": "Aggressive", "skipSpent": true },
-    { "tf": "15m", "mode": "Scalping" },
-    { "tf": "1h", "mode": "Day" }
-  ],
-  "indibot":   [{ "tf": "3m" }, { "tf": "5m" }, { "tf": "15m" }, { "tf": "1h" }],
-  "footprint": [{ "tf": "3m" }, { "tf": "5m" }, { "tf": "15m" }],
-  "blocks":    { "tf": "1h" },
-  "eagleSkipSpent": false
+  "indibot":   [{ "tf": "5m" }],
+  "eagle":     [],
+  "footprint": [],
+  "blocks":    null,
+  "summary":   { "time": "17:55", "timeZone": "America/New_York" }
 }
 ```
+
+* `summary` posts the daily results at `time` in `timeZone`, covering the 24 hours before it. `null` turns it off.
+  Each signal counts as a trade held until the next posted signal; points are the price move between the two
+  entries, before fees. `node bot/telegramBot.mjs --dry-run --summary` writes the last 24 hours' summary to `bot/out/`.
+* To turn the other alerts back on, give them entries, e.g. `"eagle": [{ "tf": "15m", "mode": "Scalping" }]`,
+  `"footprint": [{ "tf": "5m" }]`, `"blocks": { "tf": "1h" }`.
 
 * `symbols` can only list `XAUTUSD`, `BTCUSD`, `ETHUSD`. Anything else is rejected at start-up.
 * **Posting days.** `weekdaysOnly` (default `["XAUTUSD"]`) lists symbols posted Monday to Friday only; the days are counted in

@@ -2,17 +2,19 @@
 // CandL Telegram signal bot — gold, BTC and ETH only.
 //
 // Watches the platform's own indicators on closed bars and posts each new signal to a private Telegram channel
-// as a chart image plus a short, structured caption:
-//   • Eagle Scalping      confirmed swing pivots (by mode and timeframe) with entry, ATR stop and five targets
-//   • SUPER INDIBOT       EMA 11/34 crossover BUY / SELL with ATR stop and take-profits
-//   • Volume Footprint    absorption / trapped-trader BUY / SELL setups from the recorded trade tape
-//   • 1H/4H blocks        newly formed high / low confluence zones
+// as a chart image plus a short, structured caption. The default config posts SUPER INDIBOT only:
+//   • SUPER INDIBOT       EMA 11/34 crossover BUY / SELL with ATR stop and take-profits, plus the profit / loss of
+//                         the previous signal (held until this one)
+//   • daily summary       once a day just before gold's new session (17:55 New York): signals closed, profitable,
+//                         lost, win %, points captured
+// Also available when a config turns them on: Eagle Scalping pivots, Volume Footprint setups, 1H/4H blocks.
 //
 //   node bot/telegramBot.mjs                      run forever (the systemd service)
 //   node bot/telegramBot.mjs --dry-run --once     evaluate once, write PNG + caption files to bot/out/, send nothing
 //   node bot/telegramBot.mjs --dry-run --once --asof 2026-11-18T10:00:00Z --lookback-hours 24
 //                                                  replay a past moment and show what the last day would have sent
 //   node bot/telegramBot.mjs --test               send one test message to the channel and exit
+//   node bot/telegramBot.mjs --dry-run --summary  write the daily summary of the 24 hours up to now (or --asof)
 //
 // Env (the service reads /etc/candl/telegram.env):
 //   TELEGRAM_BOT_TOKEN   from @BotFather        TELEGRAM_CHAT_ID   the channel id (e.g. -1001234567890)
@@ -31,6 +33,7 @@ import { blockAlerts, closedOnly, eagleAlerts, FpBuilder, footprintAlerts, indib
 import { drawScene, IMAGE_H, IMAGE_W } from '../src/bot/chartDraw.ts'
 import { countWatchers, parseConfig } from '../src/bot/config.ts'
 import { barClose, captionOnline, fmtTime } from '../src/bot/format.ts'
+import { captionSummary, daySummary, summaryDue, summaryEndingAt } from '../src/bot/summary.ts'
 import { emptyState, getSince, hasSent, markSent, parseState, prune, setSince } from '../src/bot/state.ts'
 import { canPost } from '../src/bot/schedule.ts'
 import { redact, sendMessage, sendPhoto } from '../src/bot/telegram.ts'
@@ -49,6 +52,7 @@ const opt = (n, d) => {
 const DRY = flag('dry-run')
 const ONCE = flag('once')
 const TEST = flag('test')
+const SUMMARY_NOW = flag('summary')
 const ASOF = opt('asof', null)
 const LOOKBACK_MS = Number(opt('lookback-hours', '0')) * 3600 * 1000
 const OUT_DIR = path.join(HERE, 'out')
@@ -217,6 +221,58 @@ for (const symbol of config.symbols) {
 const lastTrigger = new Map()
 const BAR_LOOKBACK = 720
 
+/** Whether a signal on `symbol` that closed at a given time was posted (gold: Monday to Friday only). */
+const postableFor = (symbol) => (closedAt) => canPost(symbol, closedAt, config.weekdaysOnly, config.scheduleTimezone)
+
+// ---------------------------------------------------------------- daily summary ---------------------------------
+/** Results of every SUPER INDIBOT watcher over the window, as one message. */
+async function buildSummary(win, shared) {
+  const days = []
+  for (const w of watchers) {
+    if (w.kind !== 'indibot') continue
+    const key = `${w.symbol}|${w.tf}`
+    // 24 hours of signals plus the EMA warm-up and the signal that opened the first trade
+    const bars = Math.max(BAR_LOOKBACK, Math.ceil((30 * 3600) / TF_SECONDS[w.tf]) + 300)
+    if (!shared.has(key) || shared.get(key).length < bars) shared.set(key, await fetchCandles(w.symbol, w.tf, bars, win.to))
+    const closed = closedOnly(shared.get(key), w.tf, win.to)
+    days.push(daySummary(w.symbol, w.tf, closed, win.from, win.to, postableFor(w.symbol)))
+  }
+  return days.length ? captionSummary(days, win.from, win.to) : null
+}
+
+async function sendSummary(win, shared) {
+  const text = await buildSummary(win, shared)
+  if (!text) return true
+  if (DRY) {
+    mkdirSync(OUT_DIR, { recursive: true })
+    const file = path.join(OUT_DIR, `${safeName(win.key)}.txt`)
+    writeFileSync(file, text)
+    log(`[dry-run] daily summary  →  ${path.relative(process.cwd(), file)}`)
+    return true
+  }
+  const res = await sendMessage(creds, text)
+  if (!res.ok) {
+    log(`summary send failed: ${res.description ?? res.status}`)
+    return false
+  }
+  log(`sent ${win.key}`)
+  return true
+}
+
+async function maybeSummary(now, shared) {
+  if (!config.summary) return
+  const win = summaryDue(now, config.summary)
+  if (!win || hasSent(state, win.key)) return
+  try {
+    if (await sendSummary(win, shared)) {
+      markSent(state, win.key, now)
+      saveState()
+    }
+  } catch (err) {
+    log(`summary failed: ${err?.message ?? err}`)
+  }
+}
+
 async function runWatcher(w, now, shared) {
   let alerts = []
   let barTime // newest bar time handled by this run
@@ -242,7 +298,7 @@ async function runWatcher(w, now, shared) {
       if (!closed.length) return []
       barTime = closed[closed.length - 1].time
       const since = getSince(state, w.id) ?? (LOOKBACK_MS > 0 ? barTime - LOOKBACK_MS : barTime)
-      alerts = w.kind === 'indibot' ? indibotAlerts(w.symbol, w.tf, closed, since) : eagleAlerts(w.symbol, w.tf, closed, w.mode, since, w.skipSpent)
+      alerts = w.kind === 'indibot' ? indibotAlerts(w.symbol, w.tf, closed, since, postableFor(w.symbol)) : eagleAlerts(w.symbol, w.tf, closed, w.mode, since, w.skipSpent)
     }
   }
   setSince(state, w.id, barTime)
@@ -275,6 +331,7 @@ async function cycle(now) {
     if (await deliver(a)) markSent(state, a.key, now)
     saveState()
   }
+  await maybeSummary(now, shared)
   prune(state, now)
   saveState()
   return pending.length
@@ -289,11 +346,16 @@ async function main() {
   }
   log(`bot starting: ${config.symbols.join(', ')} · ${watchers.length} watchers${DRY ? ' · DRY RUN (nothing is sent)' : ''}${ASOF ? ` · as of ${ASOF}` : ''}`)
   if (!DRY && !hasSent(state, '__online__')) {
-    const r = await sendMessage(creds, captionOnline(config.symbols, countWatchers(config)))
+    const kinds = [config.indibot.length && 'SUPER INDIBOT', config.eagle.length && 'Eagle Scalping', config.footprint.length && 'Volume Footprint', config.blocks && '1H/4H blocks'].filter(Boolean)
+    const r = await sendMessage(creds, captionOnline(config.symbols, countWatchers(config), kinds))
     if (r.ok) {
       markSent(state, '__online__', Date.now())
       saveState()
     } else log(`could not post the start-up message: ${r.description ?? r.status}`)
+  }
+  if (SUMMARY_NOW) {
+    const ok = await sendSummary(summaryEndingAt(ASOF ? Date.parse(ASOF) : Date.now()), new Map())
+    process.exit(ok ? 0 : 1)
   }
   if (ONCE) {
     const n = await cycle(ASOF ? Date.parse(ASOF) : Date.now())

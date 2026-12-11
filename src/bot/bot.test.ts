@@ -7,6 +7,7 @@ import { emptyState, getSince, hasSent, markSent, parseState, prune, setSince } 
 import { countWatchers, parseConfig } from './config'
 import { canPost, weekdayIn } from './schedule'
 import { DEFAULT_CONFIG } from './types'
+import { captionSummary, daySummary, indibotSignals, summaryDue, totals, zonedToUtc } from './summary'
 
 const MIN = 60_000
 
@@ -23,7 +24,7 @@ describe('server runtime', () => {
   // vitest but crashes there, so load every module the way the server does.
   it.runIf(canStrip)('every bot module loads under Node\'s own TypeScript stripping', async () => {
     const { spawnSync } = (await import('node:child_process' as string)) as { spawnSync: Spawn }
-    const mods = ['types', 'format', 'detect', 'telegram', 'state', 'config', 'chartDraw']
+    const mods = ['types', 'format', 'detect', 'telegram', 'state', 'config', 'chartDraw', 'summary']
     const script = `${mods.map((m) => `await import('./src/bot/${m}.ts')`).join('\n')}\nconsole.log('loaded')`
     const r = spawnSync(proc.execPath, ['--input-type=module', '-e', script], { cwd: proc.cwd(), encoding: 'utf8' })
     expect(r.stderr).not.toContain('ERR_')
@@ -212,6 +213,73 @@ describe('SUPER INDIBOT alerts', () => {
     const lastTime = all[all.length - 1].time
     expect(indibotAlerts('XAUTUSD', '15m', candles, lastTime)).toHaveLength(0)
     expect(indibotAlerts('XAUTUSD', '15m', candles, all[all.length - 2].time).map((a) => a.key)).toEqual([all[all.length - 1].key])
+  })
+
+  it('each post shows the previous signal\'s profit or loss, held until this one', () => {
+    const all = indibotAlerts('XAUTUSD', '15m', candles, 0)
+    const sig = indibotSignals(candles, '15m')
+    expect(sig).toHaveLength(all.length)
+    expect(all[0].simple).not.toContain('Last signal')
+    for (let k = 1; k < all.length; k++) {
+      const pts = sig[k - 1].points as number
+      expect(pts).toBeCloseTo(sig[k - 1].side * (sig[k].entry - sig[k - 1].entry), 9)
+      expect(all[k].simple).toContain(`Last signal ${sig[k - 1].side > 0 ? 'BUY' : 'SELL'}`)
+      expect(all[k].simple).toContain(fmtDiff('XAUTUSD', pts))
+      expect(all[k].simple).toContain(pts > 0 ? '✅ profit' : '❌ loss')
+      expect(all[k].caption).toContain(fmtDiff('XAUTUSD', pts))
+    }
+    // the previous signal is the last one that was POSTED: unposted signals are skipped over
+    const skip = sig[3].closedAt
+    const some = indibotAlerts('XAUTUSD', '15m', candles, 0, (t) => t !== skip)
+    expect(some[4].simple).toContain(fmtPrice('XAUTUSD', sig[2].entry))
+  })
+})
+
+describe('daily summary', () => {
+  const candles = wave(1500, 15)
+  const sig = indibotSignals(candles, '15m')
+
+  it('counts trades whose closing signal falls in the window, and marks the last one open', () => {
+    const from = sig[3].closedAt
+    const to = sig[8].closedAt
+    const d = daySummary('XAUTUSD', '15m', candles, from, to)
+    // trades closed by signals 4..8
+    expect(d.closed.map((t) => t.entry)).toEqual(sig.slice(3, 8).map((t) => t.entry))
+    expect(d.open?.entry).toBe(sig[8].entry)
+    const t = totals(d.closed)
+    expect(t.won + t.lost + t.flat).toBe(5)
+    expect(t.points).toBeCloseTo(sig.slice(3, 8).reduce((a, x) => a + (x.points as number), 0), 9)
+    expect(t.winPct).toBeCloseTo((t.won / 5) * 100, 9)
+    const msg = captionSummary([d], from, to)
+    expect(msg).toContain(`✅ ${t.won} profitable`)
+    expect(msg).toContain(`❌ ${t.lost} lost`)
+    expect(msg).toContain(`Win rate: <b>${Math.round(t.winPct as number)}%</b>`)
+    expect(msg).toContain(fmtDiff('XAUTUSD', t.points))
+    expect(msg).toContain('Open: ')
+  })
+
+  it('says so when nothing closed', () => {
+    const d = daySummary('BTCUSD', '15m', candles, candles[0].time, candles[10].time)
+    expect(d.closed).toHaveLength(0)
+    expect(captionSummary([d], candles[0].time, candles[10].time)).toContain('No signals closed.')
+  })
+
+  it('converts New York wall time to UTC through daylight saving', () => {
+    expect(zonedToUtc(2026, 12, 11, 17, 55, 'America/New_York')).toBe(Date.UTC(2026, 11, 11, 22, 55)) // EST
+    expect(zonedToUtc(2026, 7, 1, 17, 55, 'America/New_York')).toBe(Date.UTC(2026, 6, 1, 21, 55)) // EDT
+    expect(zonedToUtc(2026, 12, 0, 17, 55, 'America/New_York')).toBe(Date.UTC(2026, 10, 30, 22, 55)) // day 0 rolls back
+  })
+
+  it('is due once a day from 17:55 New York for 30 minutes, covering the 24 hours before', () => {
+    const at = { time: '17:55', timeZone: 'America/New_York' }
+    const to = Date.UTC(2026, 11, 11, 22, 55)
+    expect(summaryDue(to - 60_000, at)).toBeNull()
+    expect(summaryDue(to, at)).toEqual({ key: 'summary|2026-12-11', from: to - 24 * 3600_000, to })
+    expect(summaryDue(to + 29 * 60_000, at)?.key).toBe('summary|2026-12-11')
+    expect(summaryDue(to + 30 * 60_000, at)).toBeNull()
+    // the spring-forward day is 23 hours long
+    const dst = Date.UTC(2026, 2, 8, 21, 55)
+    expect(summaryDue(dst, at)).toEqual({ key: 'summary|2026-03-08', from: dst - 23 * 3600_000, to: dst })
   })
 })
 
@@ -411,17 +479,24 @@ describe('state', () => {
 describe('config', () => {
   it('defaults cover gold, BTC and ETH only', () => {
     expect(parseConfig(undefined).symbols).toEqual(['XAUTUSD', 'BTCUSD', 'ETHUSD'])
-    expect(countWatchers(DEFAULT_CONFIG)).toBe(3 * (4 + 4 + 3 + 1))
+    expect(countWatchers(DEFAULT_CONFIG)).toBe(3)
   })
 
-  it('covers 3m and 5m for every indicator, and the fast Eagle watchers post only fresh signals', () => {
+  it('posts SUPER INDIBOT only by default, with the daily summary before gold\'s session', () => {
     const c = parseConfig(undefined)
-    for (const list of [c.eagle, c.indibot, c.footprint]) {
-      expect(list.map((e) => e.tf)).toEqual(expect.arrayContaining(['3m', '5m']))
-    }
-    expect(c.eagle.filter((e) => e.tf === '3m' || e.tf === '5m').every((e) => e.skipSpent === true)).toBe(true)
-    expect(c.eagle.find((e) => e.tf === '15m')?.skipSpent).toBeUndefined()
+    expect(c.indibot).toEqual([{ tf: '5m' }])
+    expect(c.eagle).toEqual([])
+    expect(c.footprint).toEqual([])
+    expect(c.blocks).toBeNull()
+    expect(c.summary).toEqual({ time: '17:55', timeZone: 'America/New_York' })
     expect(parseConfig({ eagle: [{ tf: '5m', mode: 'Aggressive', skipSpent: false }] }).eagle[0].skipSpent).toBe(false)
+  })
+
+  it('checks the summary setting', () => {
+    expect(parseConfig({ summary: null }).summary).toBeNull()
+    expect(parseConfig({ summary: { time: '09:00' } }).summary).toEqual({ time: '09:00', timeZone: 'America/New_York' })
+    expect(() => parseConfig({ summary: { time: '25:00' } })).toThrow(/HH:MM/)
+    expect(() => parseConfig({ summary: { time: '17:55', timeZone: 'Mars/Base' } })).toThrow(/time zone/)
   })
 
   it('rejects any other market, so the bot can never post one', () => {

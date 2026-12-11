@@ -41,14 +41,23 @@ function tradeLevels(plan: { side: 1 | -1; entry: number; stop: number; targets:
 
 const BULL_RIBBON = ['#1573d4', '#3096ff', '#57abff', '#85c2ff', '#9bcdff', '#b3d9ff', '#c9e5ff', '#dfecfb']
 
-export function indibotAlerts(symbol: BotSymbol, tf: string, candles: Candle[], sinceTime: number): Alert[] {
+/**
+ * `postable(closedAt)` says whether a signal was posted (gold at weekends is not); each alert carries the result of
+ * the previous posted signal, which this one closes.
+ */
+export function indibotAlerts(symbol: BotSymbol, tf: string, candles: Candle[], sinceTime: number, postable: (closedAt: number) => boolean = () => true): Alert[] {
   const r = computeSuperIndibot(candles, SUPER_INDIBOT_DEFAULTS)
   const tfSec = TF_SECONDS[tf]
   const out: Alert[] = []
   const last = candles.length - 1
+  let prev: { side: 1 | -1; entry: number; closedAt: number } | undefined
   for (const t of r.trades) {
     const bar = candles[t.index]
-    if (!bar || bar.time <= sinceTime || !Number.isFinite(t.stop)) continue
+    if (!bar || !Number.isFinite(t.stop)) continue
+    const closedAt = barClose(bar.time, tfSec)
+    const before = prev
+    if (postable(closedAt)) prev = { side: t.dir, entry: t.entry, closedAt }
+    if (bar.time <= sinceTime) continue
     const plan = { side: t.dir, entry: t.entry, stop: t.stop, targets: t.targets }
     const start = Math.max(0, last - WINDOW + 1)
     const win = candles.slice(start)
@@ -70,7 +79,7 @@ export function indibotAlerts(symbol: BotSymbol, tf: string, candles: Candle[], 
       time: bar.time,
       side: t.dir,
       headline: `${bull ? 'BUY' : 'SELL'} · SUPER INDIBOT`,
-      ...both(captionIndibot, simpleIndibot, { symbol, tf, closedAt: barClose(bar.time, tfSec), plan }),
+      ...both(captionIndibot, simpleIndibot, { symbol, tf, closedAt, plan, prev: before }),
       scene,
     })
   }

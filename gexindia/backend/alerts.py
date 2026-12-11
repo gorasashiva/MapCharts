@@ -8,6 +8,8 @@ At each coin's daily open (gold: 6 pm New York on Sunday to Thursday; BTC and ET
 Telegram, only when calls outweigh puts or puts outweigh calls by 2x or more: the ratio, the price, and the three
 strikes with the most call gamma and the three with the most put gamma. The token and chat id come from the
 environment (TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID) and are never logged.
+
+The alert is OFF unless GEX_TELEGRAM_ALERTS=1 is set: the Telegram channel carries SUPER INDIBOT signals only.
 """
 from __future__ import annotations
 
@@ -159,6 +161,8 @@ def _save(state: dict) -> None:
 
 async def check_open_alerts(engine, now: datetime | None = None) -> None:
     """Called from the poller. One look per coin per daily open; a failed send is retried until the grace period ends."""
+    if os.getenv("GEX_TELEGRAM_ALERTS", "0") != "1":
+        return
     now = now or datetime.now(timezone.utc)
     state = _load()
     changed = False

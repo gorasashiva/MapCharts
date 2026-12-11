@@ -131,6 +131,11 @@ export interface BotConfig {
   blocks: { tf: string } | null
   /** Eagle signals are skipped once price has already hit the stop or the first target since the pivot. */
   eagleSkipSpent: boolean
+  /**
+   * Daily SUPER INDIBOT results message, posted once a day at `time` (HH:MM) in `timeZone`, covering the 24 hours
+   * before it. The default, 17:55 New York, is just before gold's new trading session opens at 18:00. null = off.
+   */
+  summary: { time: string; timeZone: string } | null
 }
 
 export const DEFAULT_CONFIG: BotConfig = {
@@ -139,18 +144,14 @@ export const DEFAULT_CONFIG: BotConfig = {
   style: 'simple',
   weekdaysOnly: ['XAUTUSD'],
   scheduleTimezone: 'Asia/Kolkata',
-  // 3m and 5m are busy: on gold alone SUPER INDIBOT fires ~16 / ~10 times and Eagle ~26 / ~15 times per trading
-  // day, so the fast Eagle watchers post only fresh signals (first target not yet reached)
-  eagle: [
-    { tf: '3m', mode: 'Aggressive', skipSpent: true },
-    { tf: '5m', mode: 'Aggressive', skipSpent: true },
-    { tf: '15m', mode: 'Scalping' },
-    { tf: '1h', mode: 'Day' },
-  ],
-  indibot: [{ tf: '3m' }, { tf: '5m' }, { tf: '15m' }, { tf: '1h' }],
-  footprint: [{ tf: '3m' }, { tf: '5m' }, { tf: '15m' }],
-  blocks: { tf: '1h' },
+  // SUPER INDIBOT only (about 10 signals per trading day on gold 5m). Eagle, footprint and block alerts still work
+  // but are off unless a config turns them on.
+  eagle: [],
+  indibot: [{ tf: '5m' }],
+  footprint: [],
+  blocks: null,
   eagleSkipSpent: false,
+  summary: { time: '17:55', timeZone: 'America/New_York' },
 }
 
 /** Seconds per timeframe string the bot accepts. */

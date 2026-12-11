@@ -1,16 +1,11 @@
 {
   "symbols": ["XAUTUSD", "BTCUSD", "ETHUSD"],
   "pollSec": 30,
-  "eagle": [
-    { "tf": "3m", "mode": "Aggressive", "skipSpent": true },
-    { "tf": "5m", "mode": "Aggressive", "skipSpent": true },
-    { "tf": "15m", "mode": "Scalping" },
-    { "tf": "1h", "mode": "Day" }
-  ],
-  "indibot": [{ "tf": "3m" }, { "tf": "5m" }, { "tf": "15m" }, { "tf": "1h" }],
-  "footprint": [{ "tf": "3m" }, { "tf": "5m" }, { "tf": "15m" }],
-  "blocks": { "tf": "1h" },
-  "eagleSkipSpent": false,
+  "indibot": [{ "tf": "5m" }],
+  "eagle": [],
+  "footprint": [],
+  "blocks": null,
+  "summary": { "time": "17:55", "timeZone": "America/New_York" },
   "style": "simple",
   "weekdaysOnly": ["XAUTUSD"],
   "scheduleTimezone": "Asia/Kolkata"
