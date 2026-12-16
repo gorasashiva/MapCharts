@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { rzArrowAlerts } from './detect.ts'
+import { rzArrowAlerts, rzArrowLiveStops, type RzOpenTrade } from './detect.ts'
 import { parseConfig, countWatchers } from './config.ts'
 import { aggregateMtf, fSwing, rsiSmaArrows, rzArrowTrades, rzSnapshots, MTF_DEFAULTS, type MtfBar, type RzTf } from '../overlays/bulbArrowMtfModel.ts'
 
@@ -227,6 +227,44 @@ describe('rzArrow 15m alone: RZ, arrow and exit all on 15m', () => {
     const entry = alerts.find((a) => !a.requires)!
     expect(entry.simple).toMatch(/RZ 15m · 15m (up|down) arrow/)
     expect(entry.simple).toMatch(/first (red|green) bulb on 15m\n/)
+  })
+})
+
+describe('re-entry after a stop and live stop alerts', () => {
+  const m30 = series(2400)
+  const f = frames(m30)
+  const trades = run(m30)
+
+  it('a zone gives a new trade only after its last trade was stopped out, from the stop candle on', () => {
+    const re = trades.filter((t) => t.reentry)
+    expect(re.length).toBeGreaterThan(0)
+    for (const t of re) {
+      const prev = trades.filter((p) => p.tf === t.tf && p.side === t.side && p.entryT < t.entryT && p.rzTfs.some((z) => t.rzTfs.includes(z)))
+      expect(prev.some((p) => p.exitReason === 'stop' && (p.exitT as number) <= t.entryT)).toBe(true)
+    }
+  })
+
+  it('re-entry messages say so', () => {
+    const all = rzArrowAlerts('XAUTUSD', [f.h4, f.h3], [f.m, f.h1], [f.m, f.h1], f.m, m30[0].time)
+    const re = all.filter((a) => !a.requires && a.simple.includes('Re-entry'))
+    expect(re.length).toBe(trades.filter((t) => t.reentry).length)
+  })
+
+  it('open trades are reported, and their stop fires on the live candle as soon as price reaches it', () => {
+    const open: RzOpenTrade[] = []
+    rzArrowAlerts('XAUTUSD', [f.h4, f.h3], [f.m, f.h1], [f.m, f.h1], f.m, m30[0].time, open)
+    expect(open.length).toBe(trades.filter((t) => t.exitT === null).length)
+    const buy: RzOpenTrade = { key: 'rzarrow|XAUTUSD|30m|1|1000', symbol: 'XAUTUSD', tf: '30m', side: 1, entry: 110, entryT: 1000, stop: 100, rzTfs: ['2H'] }
+    const sell: RzOpenTrade = { ...buy, key: 'rzarrow|XAUTUSD|30m|-1|1000', side: -1, entry: 90, stop: 100 }
+    const c = (low: number, high: number, time = 1000) => ({ time, open: 105, high, low, close: 105, volume: 0 })
+    expect(rzArrowLiveStops([buy], c(100.5, 106), 5000)).toEqual([])
+    const hit = rzArrowLiveStops([buy], c(99.9, 106), 5000)
+    expect(hit.map((a) => [a.key, a.requires, a.textOnly])).toEqual([[`${buy.key}|exit`, buy.key, true]])
+    expect(hit[0].simple).toContain('stop hit')
+    expect(hit[0].simple).toContain('−10.00')
+    expect(rzArrowLiveStops([buy], c(99.9, 106, 900), 5000)).toEqual([]) // a candle from before the entry
+    expect(rzArrowLiveStops([sell], c(95, 100), 5000).map((a) => a.key)).toEqual([`${sell.key}|exit`])
+    expect(rzArrowLiveStops([sell], c(95, 99.9), 5000)).toEqual([])
   })
 })
 

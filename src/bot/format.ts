@@ -346,6 +346,8 @@ export interface RzArrowEntryInput {
   stop: number
   entryT: number
   exitTfs: string[]
+  /** The previous trade on this zone was stopped out and the condition holds again. */
+  reentry?: boolean
 }
 
 const orList = (xs: string[]): string => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} or ${xs[xs.length - 1]}` : xs[0] ?? '')
@@ -361,6 +363,7 @@ export function textRzArrowEntry(i: RzArrowEntryInput): string {
     `${buy ? '🟢' : '🔴'} <b>${name} ${buy ? 'BUY' : 'SELL'} — RZ ${esc(rz)} · ${esc(i.tf)} ${buy ? 'up' : 'down'} arrow</b>`,
     `${buy ? 'Green' : 'Red'} RZ ${i.rzTfs.map((t, k) => `${esc(t)} <code>${fmtPrice(i.symbol, i.rzPrices[k])}</code>`).join(', ')}`,
     `${buy ? 'Green up' : 'Red down'} arrow ${when}.`,
+    ...(i.reentry ? ['↩️ Re-entry: the last trade on this zone hit its stop and the setup is valid again.'] : []),
     '',
     `📍 Entry  <code>${fmtPrice(i.symbol, i.entry)}</code>  (${esc(i.tf)} close)`,
     `🛑 Stop   <code>${fmtPrice(i.symbol, i.stop)}</code>  (${fmtDiff(i.symbol, i.stop - i.entry)}) — ${esc(rz)} RZ swing ${buy ? 'low' : 'high'}`,

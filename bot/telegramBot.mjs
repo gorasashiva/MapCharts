@@ -30,7 +30,7 @@ import { createGunzip } from 'node:zlib'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
-import { blockAlerts, bulbMtfAlerts, closedOnly, rzArrowAlerts, eagleAlerts, FpBuilder, footprintAlerts, indibotAlerts } from '../src/bot/detect.ts'
+import { blockAlerts, bulbMtfAlerts, closedOnly, rzArrowAlerts, rzArrowLiveStops, eagleAlerts, FpBuilder, footprintAlerts, indibotAlerts } from '../src/bot/detect.ts'
 import { aggregateMtf } from '../src/overlays/bulbArrowMtfModel.ts'
 import { drawScene, IMAGE_H, IMAGE_W } from '../src/bot/chartDraw.ts'
 import { countWatchers, parseConfig } from '../src/bot/config.ts'
@@ -244,6 +244,8 @@ for (const symbol of config.bulbMtf?.symbols ?? []) watchers.push({ kind: 'bulbm
 for (const symbol of config.rzArrow?.symbols ?? []) watchers.push({ kind: 'rzarrow', symbol, tf: config.rzArrow.setups[0].tf, id: `rzarrow|${symbol}` })
 
 const lastTrigger = new Map()
+/** RZ + arrow trades still open after each watcher's last run: their stops are checked on the live price. */
+const rzOpen = new Map()
 const BAR_LOOKBACK = 720
 
 /** Whether a signal on `symbol` that closed at a given time was posted (gold: Monday to Friday only). */
@@ -320,7 +322,9 @@ async function runWatcher(w, now, shared) {
     if (fine.bars.length < 50) return []
     barTime = fine.bars[fine.bars.length - 1].time
     const since = getSince(state, w.id) ?? (LOOKBACK_MS > 0 ? barTime - LOOKBACK_MS : barTime)
-    alerts = setups.flatMap((u) => rzArrowAlerts(w.symbol, u.htfs.map((t) => all.get(t)), [all.get(u.tf)], [all.get(u.exitTf)], fine, since + fine.tfMs))
+    const open = []
+    alerts = setups.flatMap((u) => rzArrowAlerts(w.symbol, u.htfs.map((t) => all.get(t)), [all.get(u.tf)], [all.get(u.exitTf)], fine, since + fine.tfMs, open))
+    rzOpen.set(w.id, { symbol: w.symbol, tf: setups[0].tf, open })
     setSince(state, w.id, barTime)
     return alerts
   }
@@ -388,6 +392,17 @@ async function cycle(now) {
       pending.push(...(await runWatcher(w, now, shared)))
     } catch (err) {
       log(`watcher ${w.id} failed: ${err?.message ?? err}`)
+    }
+  }
+  // RZ + arrow stops: on every poll, as soon as the live price reaches them (not only at the candle close)
+  for (const [id, o] of rzOpen) {
+    const waiting = o.open.filter((t) => !hasSent(state, `${t.key}|exit`) && hasSent(state, t.key))
+    if (!waiting.length) continue
+    try {
+      const live = await fetchCandles(o.symbol, o.tf, 3, now)
+      pending.push(...rzArrowLiveStops(waiting, live[live.length - 1], now))
+    } catch (err) {
+      log(`live stop check ${id} failed: ${err?.message ?? err}`)
     }
   }
   pending.sort((a, b) => a.time - b.time)

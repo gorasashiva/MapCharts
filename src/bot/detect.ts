@@ -333,7 +333,19 @@ export function bulbMtfAlerts(symbol: BotSymbol, base: Candle[], slots: MtfAlign
  * on `arrowTfs` (30m / 1H, separate alerts), exits on `exitTfs` bulbs; `fine` = the smallest closed candles. Only
  * events at a close after `sinceClose` are returned; an exit is sent only if its entry was (`requires`).
  */
-export function rzArrowAlerts(symbol: BotSymbol, htfs: RzTf[], arrowTfs: RzTf[], exitTfs: RzTf[], fine: RzTf, sinceClose: number): Alert[] {
+/** An RZ + arrow trade still open after the last closed candle: its stop is watched on the live price. */
+export interface RzOpenTrade {
+  key: string
+  symbol: BotSymbol
+  tf: string
+  side: 1 | -1
+  entry: number
+  entryT: number
+  stop: number
+  rzTfs: string[]
+}
+
+export function rzArrowAlerts(symbol: BotSymbol, htfs: RzTf[], arrowTfs: RzTf[], exitTfs: RzTf[], fine: RzTf, sinceClose: number, open?: RzOpenTrade[]): Alert[] {
   const out: Alert[] = []
   if (!fine.bars.length) return out
   const names = exitTfs.map((t) => t.name)
@@ -341,13 +353,31 @@ export function rzArrowAlerts(symbol: BotSymbol, htfs: RzTf[], arrowTfs: RzTf[],
     const entryKey = `rzarrow|${symbol}|${t.tf}|${t.side}|${t.entryT}`
     const common = { kind: 'rzarrow' as const, symbol, tf: t.tf, side: t.side, scene: emptyScene([], t.tf), textOnly: true }
     if (t.entryT > sinceClose) {
-      const text = textRzArrowEntry({ symbol, tf: t.tf, side: t.side, rzTfs: t.rzTfs, rzPrices: t.rzPrices, after: t.after, entry: t.entry, stop: t.stop, entryT: t.entryT, exitTfs: names })
+      const text = textRzArrowEntry({ symbol, tf: t.tf, side: t.side, rzTfs: t.rzTfs, rzPrices: t.rzPrices, after: t.after, entry: t.entry, stop: t.stop, entryT: t.entryT, exitTfs: names, reentry: t.reentry })
       out.push({ ...common, key: entryKey, time: t.entryT, headline: `${t.side === 1 ? 'BUY' : 'SELL'} · RZ ${t.rzTfs.join('+')} + ${t.tf} arrow`, caption: text, simple: text })
     }
+    if (t.exitT === null) open?.push({ key: entryKey, symbol, tf: t.tf, side: t.side, entry: t.entry, entryT: t.entryT, stop: t.stop, rzTfs: t.rzTfs })
     if (t.exitT !== null && t.exitT > sinceClose && t.exitReason && Number.isFinite(t.exit)) {
       const text = textRzArrowExit({ symbol, tf: t.tf, side: t.side, entry: t.entry, entryT: t.entryT, stop: t.stop, exit: t.exit as number, exitT: t.exitT, reason: t.exitReason, exitTf: t.exitTf, rzTfs: t.rzTfs })
       out.push({ ...common, key: `${entryKey}|exit`, time: t.exitT, headline: `${t.side === 1 ? 'BUY' : 'SELL'} exit · ${t.tf}`, caption: text, simple: text, requires: entryKey })
     }
   }
   return out.sort((a, b) => a.time - b.time)
+}
+
+/**
+ * Stop alerts as soon as the live price reaches an open trade's stop, without waiting for the candle to close.
+ * `live` = the newest candle (usually still forming) of the smallest timeframe. The key is the trade's exit key,
+ * so the same stop found again at the candle close is not sent twice.
+ */
+export function rzArrowLiveStops(open: RzOpenTrade[], live: Candle | undefined, now: number): Alert[] {
+  if (!live) return []
+  const out: Alert[] = []
+  for (const t of open) {
+    if (live.time < t.entryT) continue // a candle from before the entry
+    if (t.side === 1 ? live.low > t.stop : live.high < t.stop) continue
+    const text = textRzArrowExit({ symbol: t.symbol, tf: t.tf, side: t.side, entry: t.entry, entryT: t.entryT, stop: t.stop, exit: t.stop, exitT: now, reason: 'stop', exitTf: null, rzTfs: t.rzTfs })
+    out.push({ kind: 'rzarrow', symbol: t.symbol, tf: t.tf, side: t.side, scene: emptyScene([], t.tf), textOnly: true, key: `${t.key}|exit`, time: now, headline: `${t.side === 1 ? 'BUY' : 'SELL'} exit · ${t.tf}`, caption: text, simple: text, requires: t.key })
+  }
+  return out
 }

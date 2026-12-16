@@ -458,6 +458,8 @@ export interface RzArrowTrade {
   exitReason: 'bulb' | 'stop' | null
   /** Timeframe whose bulb closed the trade. */
   exitTf: string | null
+  /** A new trade on a zone whose previous trade was stopped out (the condition held again after the stop). */
+  reentry: boolean
 }
 
 /** Pine ta.crossover / ta.crossunder of RSI over its SMA: 1 up arrow, -1 down arrow, 0 none. */
@@ -599,7 +601,8 @@ function newBulbs(tfs: RzTf[], o: MtfOptions): { t: number; st: number; tf: stri
  * candles (30m): the zones are read at each of its closes, and the stop is checked on it. Arrow / exit candles closed.
  * Either order counts: label then arrow (same candle or the next `window`), or arrow then label (label within the
  * next `window` candles, no opposite arrow in between). Entry at the close of the candle that completes the pair.
- * At most one trade per zone and arrow timeframe.
+ * One trade at a time per zone and arrow timeframe; after a stop-out the zone may give a new trade from the candle
+ * that hit the stop on (re-entry), after an exit on a bulb it may not.
  */
 export function rzArrowTrades(
   htfs: RzTf[],
@@ -624,7 +627,9 @@ export function rzArrowTrades(
   for (const atf of arrowTfs) {
     const bars = atf.bars
     const arrows = rsiSmaArrows(bars, o.arrowRsiLen, o.arrowSmaLen)
-    const used = new Set<string>() // `${htf}|${phase}` zones that already gave a trade on this arrow timeframe
+    // `${htf}|${phase}` zones that gave a trade on this arrow timeframe → close time from which the zone may give
+    // another one: after a stop-out, from the candle that hit the stop on (re-entry); otherwise never
+    const busy = new Map<string, number>()
     for (let k = 0; k < bars.length; k++) {
       const ck = bars[k].time + atf.tfMs
       // each zone as the chart shows it at this arrow candle's close
@@ -634,7 +639,7 @@ export function rzArrowTrades(
         const hit: { zi: number; s: RzState; arrow: number }[] = []
         zones.forEach((z, zi) => {
           const s = now[zi]
-          if (!s || s.st !== want || used.has(`${z.name}|${s.phase}`)) return
+          if (!s || s.st !== want || ck < (busy.get(`${z.name}|${s.phase}`) ?? -Infinity)) return
           // arrow candles from the one the label sits on (the one containing the close that placed it) to this one
           const n = Math.round((ck - Math.ceil(s.labelT / atf.tfMs) * atf.tfMs) / atf.tfMs)
           if (arrows[k] === side) {
@@ -659,7 +664,6 @@ export function rzArrowTrades(
         for (let m = k; m >= 0 && bars[m].time + atf.tfMs >= rzT; m--) stop = side === 1 ? Math.min(stop, bars[m].low) : Math.max(stop, bars[m].high)
         const entry = bars[k].close
         if (side === 1 ? entry <= stop : entry >= stop) continue
-        for (const h of hit) used.add(`${zones[h.zi].name}|${h.s.phase}`)
         const tr: RzArrowTrade = {
           tf: atf.name,
           side,
@@ -675,6 +679,7 @@ export function rzArrowTrades(
           exit: null,
           exitReason: null,
           exitTf: null,
+          reentry: hit.some((h) => busy.has(`${zones[h.zi].name}|${h.s.phase}`)),
         }
         let stopT = Infinity
         let lo = 0
@@ -703,6 +708,7 @@ export function rzArrowTrades(
           tr.exitReason = 'bulb'
           tr.exitTf = bulb.tf
         }
+        for (const h of hit) busy.set(`${zones[h.zi].name}|${h.s.phase}`, tr.exitReason === 'stop' ? (tr.exitT as number) : Infinity)
         trades.push(tr)
       }
     }
