@@ -329,3 +329,65 @@ export function simpleBulbMtf(i: BulbMtfCaptionInput): string {
 
 /** The detailed and the plain caption for one alert, built from the same inputs. */
 export const both = <T>(detailed: (i: T) => string, simple: (i: T) => string, input: T): { caption: string; simple: string } => ({ caption: detailed(input), simple: simple(input) })
+
+// ---------------------------------------------------------------- RZ + arrow trades (text only) -----------------
+
+export interface RzArrowEntryInput {
+  symbol: BotSymbol
+  tf: string
+  side: 1 | -1
+  rzPrice: number
+  /** Candles between the RZ candle and the arrow candle (0 = the same candle). */
+  after: number
+  entry: number
+  stop: number
+  entryT: number
+  exitTfs: string[]
+}
+
+const orList = (xs: string[]): string => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} or ${xs[xs.length - 1]}` : xs[0] ?? '')
+
+export function textRzArrowEntry(i: RzArrowEntryInput): string {
+  const buy = i.side === 1
+  const name = esc(SYMBOL_INFO[i.symbol].name)
+  const when = i.after === 0 ? 'on the same candle' : `${i.after} candle${i.after > 1 ? 's' : ''} later`
+  return [
+    `${buy ? '🟢' : '🔴'} <b>${name} ${buy ? 'BUY' : 'SELL'} — RZ ${esc(i.tf)} + ${buy ? 'up' : 'down'} arrow</b>`,
+    `${buy ? 'Green' : 'Red'} RZ label on ${esc(i.tf)} (zone <code>${fmtPrice(i.symbol, i.rzPrice)}</code>), ${buy ? 'green up' : 'red down'} arrow ${when}.`,
+    '',
+    `📍 Entry  <code>${fmtPrice(i.symbol, i.entry)}</code>  (${esc(i.tf)} close)`,
+    `🛑 Stop   <code>${fmtPrice(i.symbol, i.stop)}</code>  (${fmtDiff(i.symbol, i.stop - i.entry)}) — ${buy ? 'lowest low' : 'highest high'} of the trigger`,
+    `🚪 Exit   first ${buy ? 'red' : 'green'} bulb on ${esc(orList(i.exitTfs))}`,
+    `⏱ ${fmtTime(i.entryT)}`,
+  ].join('\n')
+}
+
+export interface RzArrowExitInput {
+  symbol: BotSymbol
+  tf: string
+  side: 1 | -1
+  entry: number
+  entryT: number
+  stop: number
+  exit: number
+  exitT: number
+  reason: 'bulb' | 'stop'
+  exitTf: string | null
+}
+
+export function textRzArrowExit(i: RzArrowExitInput): string {
+  const buy = i.side === 1
+  const name = esc(SYMBOL_INFO[i.symbol].name)
+  const pts = (i.exit - i.entry) * i.side
+  const risk = Math.abs(i.entry - i.stop)
+  const r = risk > 0 ? ` (${pts < 0 ? '−' : '+'}${Math.abs(pts / risk).toFixed(1)}R)` : ''
+  const why = i.reason === 'stop' ? 'stop hit' : `${buy ? 'red' : 'green'} bulb on ${esc(i.exitTf ?? '')}`
+  return [
+    `${pts >= 0 ? '✅' : '❌'} <b>${name} ${buy ? 'BUY' : 'SELL'} exit — ${why}</b>`,
+    `Trade from RZ ${esc(i.tf)} + arrow, entered ${fmtTime(i.entryT)}`,
+    '',
+    `Entry <code>${fmtPrice(i.symbol, i.entry)}</code> → exit <code>${fmtPrice(i.symbol, i.exit)}</code>`,
+    `Result <b>${fmtDiff(i.symbol, pts)}</b> points${r}`,
+    `⏱ ${fmtTime(i.exitT)}`,
+  ].join('\n')
+}

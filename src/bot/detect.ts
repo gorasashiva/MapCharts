@@ -7,8 +7,8 @@ import { computeEagleScalping, EAGLE_DEFAULTS, type EagleMode } from '../overlay
 import { computeSuperIndibot, SUPER_INDIBOT_DEFAULTS } from '../overlays/superIndibotModel.ts'
 import { computeFootprintSignals, FP_SETUP_LABEL, FP_SIGNAL_DEFAULTS, type FpBar, type FpSetup } from '../overlays/footprintSignalsModel.ts'
 import { computeHlBlocks, HL_BLOCKS_DEFAULTS } from '../overlays/hlBlocksModel.ts'
-import { alignmentAt, type MtfAlignSlot } from '../overlays/bulbArrowMtfModel.ts'
-import { barClose, both, captionBlock, captionBulbMtf, captionEagle, captionFootprint, captionIndibot, simpleBlock, simpleBulbMtf, simpleEagle, simpleFootprint, simpleIndibot } from './format.ts'
+import { alignmentAt, rzArrowTrades, type MtfAlignSlot, type RzTf } from '../overlays/bulbArrowMtfModel.ts'
+import { barClose, both, captionBlock, captionBulbMtf, captionEagle, captionFootprint, captionIndibot, simpleBlock, simpleBulbMtf, simpleEagle, simpleFootprint, simpleIndibot, textRzArrowEntry, textRzArrowExit } from './format.ts'
 import { SYMBOL_INFO, TF_SECONDS, type Alert, type BotSymbol, type Scene, type SceneBox, type SceneLine } from './types.ts'
 
 /** Candles whose bar has fully closed at `now`. */
@@ -324,4 +324,32 @@ export function bulbMtfAlerts(symbol: BotSymbol, base: Candle[], slots: MtfAlign
     prev = cur
   }
   return out
+}
+
+// ---------------------------------------------------------------- RZ + arrow trades -------------------------------
+
+/**
+ * Entry and exit alerts (text only) of the Bulb and arrow MTF Reversal Zone + arrow trades on `tfs` (closed candles,
+ * smallest timeframe first: it also checks the stop). Only events at a candle close after `sinceClose` are returned;
+ * an exit is sent only if its entry was (`requires`).
+ */
+export function rzArrowAlerts(symbol: BotSymbol, tfs: RzTf[], sinceClose: number): Alert[] {
+  const out: Alert[] = []
+  if (!tfs.length || !tfs[0].bars.length) return out
+  const fine = tfs[0]
+  const names = tfs.map((t) => t.name)
+  for (const t of rzArrowTrades(tfs, fine.bars, fine.tfMs)) {
+    const tf = tfs.find((x) => x.name === t.tf)!
+    const entryKey = `rzarrow|${symbol}|${t.tf}|${t.side}|${t.arrowTime}`
+    const common = { kind: 'rzarrow' as const, symbol, tf: t.tf, side: t.side, scene: emptyScene([], t.tf), textOnly: true }
+    if (t.entryT > sinceClose) {
+      const text = textRzArrowEntry({ symbol, tf: t.tf, side: t.side, rzPrice: t.rzPrice, after: Math.round((t.arrowTime - t.rzTime) / tf.tfMs), entry: t.entry, stop: t.stop, entryT: t.entryT, exitTfs: names })
+      out.push({ ...common, key: entryKey, time: t.entryT, headline: `${t.side === 1 ? 'BUY' : 'SELL'} · RZ ${t.tf} + arrow`, caption: text, simple: text })
+    }
+    if (t.exitT !== null && t.exitT > sinceClose && t.exitReason && Number.isFinite(t.exit)) {
+      const text = textRzArrowExit({ symbol, tf: t.tf, side: t.side, entry: t.entry, entryT: t.entryT, stop: t.stop, exit: t.exit as number, exitT: t.exitT, reason: t.exitReason, exitTf: t.exitTf })
+      out.push({ ...common, key: `${entryKey}|exit`, time: t.exitT, headline: `${t.side === 1 ? 'BUY' : 'SELL'} exit · RZ ${t.tf}`, caption: text, simple: text, requires: entryKey })
+    }
+  }
+  return out.sort((a, b) => a.time - b.time)
 }

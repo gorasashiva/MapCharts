@@ -104,10 +104,26 @@ export function parseConfig(input: unknown): BotConfig {
       c.bulbMtf = { symbols: [...new Set(syms as BotSymbol[])] }
     } else throw new Error('bulbMtf must be null or {"symbols": ["XAUTUSD"]}')
   }
+  if (input.rzArrow !== undefined) {
+    if (input.rzArrow === null) c.rzArrow = null
+    else if (isObj(input.rzArrow)) {
+      const syms = input.rzArrow.symbols ?? ['XAUTUSD']
+      if (!Array.isArray(syms) || !syms.length) throw new Error('rzArrow: symbols must be a non-empty list')
+      for (const s of syms) if (!BOT_SYMBOLS.includes(s as BotSymbol)) throw new Error(`rzArrow: "${String(s)}" is not one of ${BOT_SYMBOLS.join(', ')}`)
+      const tfs = input.rzArrow.tfs ?? ['30m', '1h']
+      if (!Array.isArray(tfs) || !tfs.length) throw new Error('rzArrow: tfs must be a non-empty list')
+      for (const t of tfs) if (!RZ_TFS.includes(t as string)) throw new Error(`rzArrow: timeframe "${String(t)}" is not one of ${RZ_TFS.join(', ')}`)
+      const uniq = [...new Set(tfs as string[])].sort((a, b) => TF_SECONDS[a] - TF_SECONDS[b])
+      c.rzArrow = { symbols: [...new Set(syms as BotSymbol[])], tfs: uniq }
+    } else throw new Error('rzArrow must be null or {"symbols": ["XAUTUSD"], "tfs": ["30m", "1h"]}')
+  }
   return c
 }
 
+/** Timeframes the feed has native candles for, usable by the RZ + arrow alerts. */
+const RZ_TFS = ['15m', '30m', '1h', '2h', '4h']
+
 /** Number of watchers a config will run (symbols × watcher entries), for the start-up message. */
 export function countWatchers(c: BotConfig): number {
-  return c.symbols.length * (c.eagle.length + c.indibot.length + c.footprint.length + (c.blocks ? 1 : 0)) + (c.bulbMtf ? c.bulbMtf.symbols.length : 0)
+  return c.symbols.length * (c.eagle.length + c.indibot.length + c.footprint.length + (c.blocks ? 1 : 0)) + (c.bulbMtf ? c.bulbMtf.symbols.length : 0) + (c.rzArrow ? c.rzArrow.symbols.length : 0)
 }

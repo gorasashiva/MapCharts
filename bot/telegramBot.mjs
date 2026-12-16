@@ -30,7 +30,7 @@ import { createGunzip } from 'node:zlib'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
-import { blockAlerts, bulbMtfAlerts, closedOnly, eagleAlerts, FpBuilder, footprintAlerts, indibotAlerts } from '../src/bot/detect.ts'
+import { blockAlerts, bulbMtfAlerts, closedOnly, rzArrowAlerts, eagleAlerts, FpBuilder, footprintAlerts, indibotAlerts } from '../src/bot/detect.ts'
 import { aggregateMtf } from '../src/overlays/bulbArrowMtfModel.ts'
 import { drawScene, IMAGE_H, IMAGE_W } from '../src/bot/chartDraw.ts'
 import { countWatchers, parseConfig } from '../src/bot/config.ts'
@@ -189,6 +189,25 @@ const captionOf = (alert) => (config.style === 'detailed' ? alert.caption : aler
 
 let lastSend = 0
 async function deliver(alert) {
+  if (alert.textOnly) {
+    if (DRY) {
+      mkdirSync(OUT_DIR, { recursive: true })
+      const file = path.join(OUT_DIR, `${safeName(alert.key)}.txt`)
+      writeFileSync(file, captionOf(alert))
+      log(`[dry-run] ${alert.key}  →  ${path.relative(process.cwd(), file)}`)
+      return true
+    }
+    const wait = 1300 - (Date.now() - lastSend)
+    if (wait > 0) await sleep(wait)
+    const res = await sendMessage(creds, captionOf(alert))
+    lastSend = Date.now()
+    if (!res.ok) {
+      log(`send failed for ${alert.key}: ${res.description ?? res.status}`)
+      return false
+    }
+    log(`sent ${alert.key}`)
+    return true
+  }
   const png = render(alert)
   if (DRY) {
     mkdirSync(OUT_DIR, { recursive: true })
@@ -221,6 +240,8 @@ for (const symbol of config.symbols) {
 }
 // Bulb and arrow MTF: evaluated after every 1H close (its own symbol list, gold by default)
 for (const symbol of config.bulbMtf?.symbols ?? []) watchers.push({ kind: 'bulbmtf', symbol, tf: '1h', id: `bulbmtf|${symbol}` })
+// Bulb and arrow MTF RZ + arrow trades: evaluated after every close of the smallest of its timeframes
+for (const symbol of config.rzArrow?.symbols ?? []) watchers.push({ kind: 'rzarrow', symbol, tf: config.rzArrow.tfs[0], tfs: config.rzArrow.tfs, id: `rzarrow|${symbol}` })
 
 const lastTrigger = new Map()
 const BAR_LOOKBACK = 720
@@ -280,6 +301,20 @@ async function maybeSummary(now, shared) {
 async function runWatcher(w, now, shared) {
   let alerts = []
   let barTime // newest bar time handled by this run
+  if (w.kind === 'rzarrow') {
+    const tfs = []
+    for (const tf of w.tfs) {
+      const key = `${w.symbol}|${tf}`
+      if (!shared.has(key)) shared.set(key, await fetchCandles(w.symbol, tf, BAR_LOOKBACK, now))
+      tfs.push({ name: tf.endsWith('h') ? tf.toUpperCase() : tf, tfMs: TF_SECONDS[tf] * 1000, bars: closedOnly(shared.get(key), tf, now) })
+    }
+    if (tfs[0].bars.length < 50) return []
+    barTime = tfs[0].bars[tfs[0].bars.length - 1].time
+    const since = getSince(state, w.id) ?? (LOOKBACK_MS > 0 ? barTime - LOOKBACK_MS : barTime)
+    alerts = rzArrowAlerts(w.symbol, tfs, since + tfs[0].tfMs)
+    setSince(state, w.id, barTime)
+    return alerts
+  }
   if (w.kind === 'bulbmtf') {
     // each timeframe from its own candles: the feed's 1H / 2H / 4H, and 3H built from 1H (the feed has no 3H)
     const get = async (tf) => {
@@ -349,6 +384,10 @@ async function cycle(now) {
   pending.sort((a, b) => a.time - b.time)
   for (const a of pending) {
     if (hasSent(state, a.key)) continue
+    if (a.requires && !hasSent(state, a.requires)) {
+      log(`skipped (its entry was not posted): ${a.key}`)
+      continue
+    }
     // outside a symbol's posting days (gold at weekends) the signal is dropped, not saved up for Monday
     if (!canPost(a.symbol, now, config.weekdaysOnly, config.scheduleTimezone)) {
       log(`skipped (${a.symbol} is posted Monday to Friday only): ${a.key}`)
@@ -372,7 +411,7 @@ async function main() {
   }
   log(`bot starting: ${config.symbols.join(', ')} · ${watchers.length} watchers${DRY ? ' · DRY RUN (nothing is sent)' : ''}${ASOF ? ` · as of ${ASOF}` : ''}`)
   if (!DRY && !hasSent(state, '__online__')) {
-    const kinds = [config.indibot.length && 'SUPER INDIBOT', config.eagle.length && 'Eagle Scalping', config.footprint.length && 'Volume Footprint', config.blocks && '1H/4H blocks', config.bulbMtf && 'Bulb MTF 4-TF alignment'].filter(Boolean)
+    const kinds = [config.indibot.length && 'SUPER INDIBOT', config.eagle.length && 'Eagle Scalping', config.footprint.length && 'Volume Footprint', config.blocks && '1H/4H blocks', config.bulbMtf && 'Bulb MTF 4-TF alignment', config.rzArrow && `Bulb and arrow RZ + arrow trades (${config.rzArrow.tfs.join(', ')})`].filter(Boolean)
     const r = await sendMessage(creds, captionOnline(config.symbols, countWatchers(config), kinds))
     if (r.ok) {
       markSent(state, '__online__', Date.now())

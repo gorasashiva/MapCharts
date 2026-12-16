@@ -25,7 +25,7 @@ export const SYMBOL_INFO: Record<BotSymbol, SymbolInfo> = {
   ETHUSD: { name: 'ETH', long: 'Ether (ETH/USD)', decimals: 2, rowSize: 0.5 },
 }
 
-export type AlertKind = 'indibot' | 'eagle' | 'footprint' | 'block' | 'bulbmtf'
+export type AlertKind = 'indibot' | 'eagle' | 'footprint' | 'block' | 'bulbmtf' | 'rzarrow'
 
 /** Colour roles; the renderer maps them to the palette. */
 export type Tone = 'long' | 'short' | 'entry' | 'stop' | 'target' | 'neutral' | 'info'
@@ -111,6 +111,10 @@ export interface Alert {
   /** The same alert in plain language (no jargon), used when the config style is "simple". */
   simple: string
   scene: Scene
+  /** Send the caption as a plain text message, without a chart image. */
+  textOnly?: boolean
+  /** Key of an earlier alert that must have been posted for this one to be sent (an exit needs its entry). */
+  requires?: string
 }
 
 export interface BotConfig {
@@ -141,6 +145,12 @@ export interface BotConfig {
    * top-down timeframes (4H / 3H / 2H / 1H) are on the same side. null = off.
    */
   bulbMtf: { symbols: BotSymbol[] } | null
+  /**
+   * Bulb and arrow MTF trade alerts, text only: a Reversal Zone label, then an RSI-SMA arrow the same way on that
+   * timeframe on the RZ candle or within the next 3 candles = entry (stop: lowest low / highest high from the RZ
+   * candle to the arrow candle); exit on the first opposite bulb on any of `tfs` after the entry. null = off.
+   */
+  rzArrow: { symbols: BotSymbol[]; tfs: string[] } | null
 }
 
 export const DEFAULT_CONFIG: BotConfig = {
@@ -158,6 +168,7 @@ export const DEFAULT_CONFIG: BotConfig = {
   eagleSkipSpent: false,
   summary: { time: '17:55', timeZone: 'America/New_York' },
   bulbMtf: null,
+  rzArrow: null,
 }
 
 /** Seconds per timeframe string the bot accepts. */
