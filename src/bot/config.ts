@@ -135,11 +135,12 @@ export function parseConfig(input: unknown): BotConfig {
 /** Timeframes the feed has native candles for, usable by the RZ + arrow alerts. */
 const RZ_TFS = ['15m', '30m', '1h', '2h', '4h']
 /** RZ timeframes: 3H is built from 1H candles (the feed has none). */
-const RZ_HTFS = ['1h', '2h', '3h', '4h']
-/** Default pairing: 1H / 2H RZ with 30m arrows and 30m exit bulbs; 3H / 4H RZ with 1H arrows and 1H exit bulbs. */
+const RZ_HTFS = ['15m', '30m', '1h', '2h', '3h', '4h']
+/** Default pairing: 1H / 2H RZ with 30m arrows and 30m exit bulbs; 3H / 4H RZ with 1H arrows and 1H exit bulbs; 15m RZ with 15m arrows and 15m exit bulbs. */
 const RZ_DEFAULT_SETUPS = [
   { htfs: ['2h', '1h'], tf: '30m', exitTf: '30m' },
   { htfs: ['4h', '3h'], tf: '1h', exitTf: '1h' },
+  { htfs: ['15m'], tf: '15m', exitTf: '15m' },
 ]
 const RZ_SEC: Record<string, number> = { ...TF_SECONDS, '3h': 10800 }
 

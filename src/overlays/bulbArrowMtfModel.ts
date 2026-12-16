@@ -489,7 +489,7 @@ export function rsiSmaArrows(bars: MtfBar[], len: number, smaLen: number): Int8A
 }
 
 /** One higher-timeframe RZ as the chart shows it at a fine (30m) candle close. */
-interface RzState {
+export interface RzState {
   /** The fine candle's close time. */
   t: number
   /** 1 top (red), 2 bottom (green), 0 none. */
@@ -506,30 +506,74 @@ interface RzState {
  * the forming one, built from the fine candles of its bucket so far (lookahead off). So a label can appear, and an
  * arrow line up with it, on a 30m / 1H candle inside a 4H / 3H candle that has not closed yet.
  */
-function rzSnapshots(htf: RzTf, fine: RzTf, o: MtfOptions): RzState[] {
+export function rzSnapshots(htf: RzTf, fine: RzTf, o: MtfOptions): RzState[] {
+  // RSI (Pine RMA, as rsiSeries) and f_swing carried forward one candle at a time, so the forming candle is one step
+  // from the last closed candle's state instead of a recomputation of the whole history at every fine close.
+  interface S {
+    up: number
+    dn: number
+    st: number
+    hh: number
+    ll: number
+    phase: number
+  }
+  const len = o.rzRsiLen
+  const step = (prev: S, i: number, b: MtfBar, prevClose: number): S => {
+    let up = prev.up
+    let dn = prev.dn
+    let r = NaN
+    if (i >= 1) {
+      const ch = b.close - prevClose
+      const g = Math.max(ch, 0)
+      const l = Math.max(-ch, 0)
+      if (i <= len) {
+        up += g
+        dn += l
+        if (i === len) {
+          up /= len
+          dn /= len
+        }
+      } else {
+        up = (up * (len - 1) + g) / len
+        dn = (dn * (len - 1) + l) / len
+      }
+      if (i >= len) r = dn === 0 ? 100 : up === 0 ? 0 : 100 - 100 / (1 + up / dn)
+    }
+    let { st, hh, ll } = prev
+    const was = st
+    if (r >= o.obLevel) {
+      if (st !== 1) hh = b.high
+      st = 1
+    }
+    if (r <= o.osLevel) {
+      if (st !== 2) ll = b.low
+      st = 2
+    }
+    if (st === 1 && b.high >= hh) hh = b.high
+    if (st === 2 && b.low <= ll) ll = b.low
+    return { up, dn, st, hh, ll, phase: st && st !== was ? b.time : prev.phase }
+  }
+  const init: S = { up: 0, dn: 0, st: 0, hh: NaN, ll: NaN, phase: NaN }
+  const hb = htf.bars
+  const closed: S[] = []
+  for (let i = 0; i < hb.length; i++) closed.push(step(i ? closed[i - 1] : init, i, hb[i], i ? hb[i - 1].close : NaN))
+
   const out: RzState[] = []
   let p = -1 // last higher-timeframe candle closed by the fine close
+  let agg: MtfBar | null = null // the forming higher-timeframe candle, from the fine candles of its bucket so far
   let prev: RzState | null = null
   for (let i = 0; i < fine.bars.length; i++) {
-    const t = fine.bars[i].time + fine.tfMs
-    while (p + 1 < htf.bars.length && htf.bars[p + 1].time + htf.tfMs <= t) p++
-    const bars = htf.bars.slice(0, p + 1)
-    const bucket = Math.floor(fine.bars[i].time / htf.tfMs) * htf.tfMs
-    if (bucket + htf.tfMs > t && (!bars.length || bars[bars.length - 1].time < bucket)) {
-      let f: MtfBar | null = null
-      for (let j = i; j >= 0 && fine.bars[j].time >= bucket; j--) {
-        const c = fine.bars[j]
-        f = f ? { time: bucket, open: c.open, high: Math.max(f.high, c.high), low: Math.min(f.low, c.low), close: f.close } : { time: bucket, open: c.open, high: c.high, low: c.low, close: c.close }
-      }
-      if (f) bars.push(f)
-    }
-    const sw = fSwing(bars, htf.tfMs, o.rzRsiLen, o.obLevel, o.osLevel)
-    const last = sw.length ? sw[sw.length - 1] : null
-    const st = last ? last.st : 0
-    let start = sw.length - 1
-    while (st && start > 0 && sw[start - 1].st === st) start--
-    const phase = st ? bars[start].time : NaN
-    const price = st === 1 ? last!.hh : st === 2 ? last!.ll : NaN
+    const c = fine.bars[i]
+    const t = c.time + fine.tfMs
+    while (p + 1 < hb.length && hb[p + 1].time + htf.tfMs <= t) p++
+    const bucket = Math.floor(c.time / htf.tfMs) * htf.tfMs
+    if (!agg || agg.time !== bucket) agg = { time: bucket, open: c.open, high: c.high, low: c.low, close: c.close }
+    else agg = { time: bucket, open: agg.open, high: Math.max(agg.high, c.high), low: Math.min(agg.low, c.low), close: c.close }
+    let sw: S = p >= 0 ? closed[p] : init
+    if (bucket + htf.tfMs > t && (p < 0 || hb[p].time < bucket)) sw = step(sw, p + 1, agg, p >= 0 ? hb[p].close : NaN)
+    const st = sw.st
+    const phase = st ? sw.phase : NaN
+    const price = st === 1 ? sw.hh : st === 2 ? sw.ll : NaN
     let labelT: number = prev ? prev.labelT : NaN
     if (st && (!prev || prev.st !== st || prev.phase !== phase)) labelT = t
     else if (st && prev && price !== prev.price) labelT = t
@@ -557,10 +601,22 @@ function newBulbs(tfs: RzTf[], o: MtfOptions): { t: number; st: number; tf: stri
  * next `window` candles, no opposite arrow in between). Entry at the close of the candle that completes the pair.
  * At most one trade per zone and arrow timeframe.
  */
-export function rzArrowTrades(htfs: RzTf[], arrowTfs: RzTf[], exitTfs: RzTf[], fine: RzTf, opts: Partial<MtfOptions & RzArrowOptions> = {}): RzArrowTrade[] {
+export function rzArrowTrades(
+  htfs: RzTf[],
+  arrowTfs: RzTf[],
+  exitTfs: RzTf[],
+  fine: RzTf,
+  opts: Partial<MtfOptions & RzArrowOptions> = {},
+  /** Reuse zone snapshots across calls with the same `fine` candles (research sweeps). */
+  cache?: Map<RzTf, RzState[]>,
+): RzArrowTrade[] {
   const o = { ...MTF_DEFAULTS, ...RZ_ARROW_DEFAULTS, ...opts }
   const zones = htfs.map((h) => {
-    const snaps = rzSnapshots(h, fine, o)
+    let snaps = cache?.get(h)
+    if (!snaps) {
+      snaps = rzSnapshots(h, fine, o)
+      cache?.set(h, snaps)
+    }
     return { name: h.name, at: new Map(snaps.map((x) => [x.t, x])) }
   })
   const bulbs = newBulbs(exitTfs, o)
@@ -621,8 +677,15 @@ export function rzArrowTrades(htfs: RzTf[], arrowTfs: RzTf[], exitTfs: RzTf[], f
           exitTf: null,
         }
         let stopT = Infinity
-        for (const c of fine.bars) {
-          if (c.time < ck) continue
+        let lo = 0
+        let hi = fine.bars.length
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1
+          if (fine.bars[mid].time < ck) lo = mid + 1
+          else hi = mid
+        }
+        for (let fi = lo; fi < fine.bars.length; fi++) {
+          const c = fine.bars[fi]
           if (side === 1 ? c.low <= stop : c.high >= stop) {
             stopT = c.time + fine.tfMs
             break

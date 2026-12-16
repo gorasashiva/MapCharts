@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { rzArrowAlerts } from './detect.ts'
 import { parseConfig, countWatchers } from './config.ts'
-import { aggregateMtf, fSwing, rsiSmaArrows, rzArrowTrades, MTF_DEFAULTS, type MtfBar, type RzTf } from '../overlays/bulbArrowMtfModel.ts'
+import { aggregateMtf, fSwing, rsiSmaArrows, rzArrowTrades, rzSnapshots, MTF_DEFAULTS, type MtfBar, type RzTf } from '../overlays/bulbArrowMtfModel.ts'
 
 const M30 = 1_800_000
 const H = 3_600_000
@@ -49,6 +49,28 @@ function zoneAt(m30: MtfBar[], tfMin: number, close: number): { st: number; pric
   const last = sw[sw.length - 1]
   return { st: last.st, price: last.st === 1 ? last.hh : last.ll }
 }
+
+describe('rzSnapshots', () => {
+  it('equals a full recomputation (closed candles + forming one) at every 30m close', () => {
+    const m30 = series(900, 3)
+    const f = frames(m30)
+    for (const [htf, min] of [[f.h4, 240], [f.h3, 180], [f.h1, 60]] as const) {
+      const snaps = rzSnapshots(htf, f.m, MTF_DEFAULTS)
+      expect(snaps.length).toBe(m30.length)
+      for (let i = 0; i < m30.length; i++) {
+        const close = m30[i].time + M30
+        const bars = aggregateMtf(m30.slice(0, i + 1), min)
+        const sw = fSwing(bars, min * 60_000, MTF_DEFAULTS.rzRsiLen, MTF_DEFAULTS.obLevel, MTF_DEFAULTS.osLevel)
+        const last = sw[sw.length - 1]
+        let start = sw.length - 1
+        while (last.st && start > 0 && sw[start - 1].st === last.st) start--
+        const want = { t: close, st: last.st, phase: last.st ? bars[start].time : NaN, price: last.st === 1 ? last.hh : last.st === 2 ? last.ll : NaN }
+        const got = snaps[i]
+        expect({ t: got.t, st: got.st, phase: got.phase, price: got.price }).toEqual(want)
+      }
+    }
+  })
+})
 
 describe('rzArrowTrades (4H / 3H RZ + 30m / 1H arrow)', () => {
   const m30 = series(2400)
@@ -185,6 +207,29 @@ describe('rzArrow pairing: 1H / 2H RZ → 30m arrow + 30m exit, 3H / 4H RZ → 1
   })
 })
 
+describe('rzArrow 15m alone: RZ, arrow and exit all on 15m', () => {
+  it('posts from a 15m RZ label and a 15m arrow, the same candle included', () => {
+    const m30 = series(2400)
+    const m15: RzTf = { name: '15m', tfMs: M30 / 2, bars: m30.flatMap((b) => [
+      { time: b.time, open: b.open, high: Math.max(b.open, (b.open + b.close) / 2) + (b.high - Math.max(b.open, b.close)) / 2, low: Math.min(b.open, (b.open + b.close) / 2), close: (b.open + b.close) / 2 },
+      { time: b.time + M30 / 2, open: (b.open + b.close) / 2, high: b.high, low: b.low, close: b.close },
+    ]) }
+    const trades = rzArrowTrades([m15], [m15], [m15], m15)
+    expect(trades.length).toBeGreaterThan(0)
+    expect(trades.some((t) => t.after === 0)).toBe(true)
+    for (const t of trades) {
+      expect(t.tf).toBe('15m')
+      expect(t.rzTfs).toEqual(['15m'])
+      expect(Math.abs(t.after)).toBeLessThanOrEqual(3)
+      expect(t.entryT % (M30 / 2)).toBe(0)
+    }
+    const alerts = rzArrowAlerts('XAUTUSD', [m15], [m15], [m15], m15, m15.bars[0].time)
+    const entry = alerts.find((a) => !a.requires)!
+    expect(entry.simple).toMatch(/RZ 15m · 15m (up|down) arrow/)
+    expect(entry.simple).toMatch(/first (red|green) bulb on 15m\n/)
+  })
+})
+
 describe('rzArrow config', () => {
   it('defaults to gold: 1H / 2H RZ with 30m arrows and exits, 3H / 4H RZ with 1H arrows and exits', () => {
     const c = parseConfig({ rzArrow: {} })
@@ -193,7 +238,8 @@ describe('rzArrow config', () => {
       setups: [
         { htfs: ['2h', '1h'], tf: '30m', exitTf: '30m' },
         { htfs: ['4h', '3h'], tf: '1h', exitTf: '1h' },
-      ],
+        { htfs: ['15m'], tf: '15m', exitTf: '15m' },
+      ].sort((a, b) => (a.tf === '15m' ? -1 : b.tf === '15m' ? 1 : 0)),
     })
     expect(parseConfig({ rzArrow: { setups: [{ htfs: ['3h', '4h'], tf: '1h' }] } }).rzArrow?.setups).toEqual([{ htfs: ['4h', '3h'], tf: '1h', exitTf: '1h' }])
     expect(countWatchers({ ...c, symbols: [], bulbMtf: null })).toBe(1)
