@@ -22,6 +22,7 @@ import { rangeBreakout, computeRangeBreakoutModel, drawRangeBreakout, rangeBreak
 import { sessionsIndicator, computeSessionsModel, drawSessions, type SessionsModel } from './sessions'
 import { sessionsV2Indicator, computeSessionsV2Model, drawSessionsV2, type SessionsV2Model } from './sessionsV2'
 import { marketStructure, computeMarketStructureModel, drawMarketStructure, marketStructureTrades, type MarketStructureModel } from './marketStructure'
+import { smcTopDown, computeSmcTopDownModel, drawSmcTopDown, smcTopDownTrades, type SmcTopDownModel } from './smcTopDown'
 import { theMap, computeTheMapModel, drawTheMap, type TheMapModel } from './theMap'
 import { theMapV2, computeTheMapV2Model, drawTheMapV2, type TheMapV2Model } from './theMapV2'
 import { theMapV3, computeTheMapV3Model, drawTheMapV3, mapV3StrategyTrades, type TheMapV3Model } from './theMapV3'
@@ -46,6 +47,7 @@ import { mtfCisd, computeMtfCisdModel, drawMtfCisd, type MtfCisdModel } from './
 import { hlBlocks, computeHlBlocksModel, drawHlBlocks, type HlBlocksModel } from './hlBlocks'
 import { aiTrades, computeAiTradesModel, drawAiTrades, type AiTradesModel } from './aiTrades'
 import { bulbArrow, computeBulbArrowModel, drawBulbArrow, type BulbArrowModel } from './bulbArrow'
+import { bulbMtf, computeBulbMtfModel, drawBulbMtf, bulbMtfTrades, type BulbMtfModel } from './bulbMtf'
 import { flyingCpr, computeFlyingCprModel, drawFlyingCpr, type FlyingCprModel } from './flyingCpr'
 import { tpoFade, computeTpoFadeModel, drawTpoFade, tpoFadeTrades, type TpoFadeModel } from './tpoFade'
 import { tpoTv, computeTpoTvModel, drawTpoTv, type TpoTvModel } from './tpoTv'
@@ -1577,7 +1579,7 @@ function salaarSignals(candles: Candle[], params: Record<string, number>): Signa
  *  leg a full recompute would find, silently freezing the plotted levels.
  *  See lionPivots/lionFindLeg above: the swing search needs pivots from the
  *  full loaded history, not just the last `warmupBars` candles. */
-export const FULL_HISTORY_INDICATOR_IDS = new Set<string>([lionIndicator.id, shadow1sc.id, zigzagFib.id, sessionReversal.id, rangeBreakout.id, renkoFade.id, sessionsIndicator.id, sessionsV2Indicator.id, marketStructure.id, mtfCisd.id, hlBlocks.id, aiTrades.id, bulbArrow.id, flyingCpr.id, tpoFade.id, fvgMid.id, sdAlpha.id, tpoTv.id, tpoStrategy.id, vpFade.id, gannFan.id, bullseyeOf.id, vwapEmaAngle.id, dcCprBb.id, nyFade.id, eagleScalping.id, eagleScalpingV2.id, superIndibot.id])
+export const FULL_HISTORY_INDICATOR_IDS = new Set<string>([lionIndicator.id, shadow1sc.id, zigzagFib.id, sessionReversal.id, rangeBreakout.id, renkoFade.id, sessionsIndicator.id, sessionsV2Indicator.id, marketStructure.id, smcTopDown.id, mtfCisd.id, hlBlocks.id, aiTrades.id, bulbArrow.id, bulbMtf.id, flyingCpr.id, tpoFade.id, fvgMid.id, sdAlpha.id, tpoTv.id, tpoStrategy.id, vpFade.id, gannFan.id, bullseyeOf.id, vwapEmaAngle.id, dcCprBb.id, nyFade.id, eagleScalping.id, eagleScalpingV2.id, superIndibot.id])
 
 const SIGNAL_SOURCES: Record<string, (candles: Candle[], params: Record<string, number>) => Signal[]> = {
   [chotaPanditV3.id]: chotaSignals,
@@ -1651,6 +1653,11 @@ const CANVAS_SOURCES: Record<string, CanvasSource> = {
     draw: (g, conv, rect, candles, model, ctx) => drawMarketStructure(g, conv, rect, candles, model as MarketStructureModel, ctx),
     strategy: { name: 'Market Structure breaks (quality filtered)', trades: marketStructureTrades },
   },
+  [smcTopDown.id]: {
+    compute: computeSmcTopDownModel,
+    draw: (g, conv, rect, candles, model, ctx) => drawSmcTopDown(g, conv, rect, candles, model as SmcTopDownModel, ctx),
+    strategy: { name: 'SMC Top-Down (HTF bias → sweep → break → FVG)', trades: smcTopDownTrades },
+  },
   [theMap.id]: {
     compute: computeTheMapModel,
     draw: (g, conv, rect, candles, model, ctx) => drawTheMap(g, conv, rect, candles, model as TheMapModel, ctx),
@@ -1716,6 +1723,11 @@ const CANVAS_SOURCES: Record<string, CanvasSource> = {
   [bulbArrow.id]: {
     compute: computeBulbArrowModel,
     draw: (g, conv, rect, candles, model, ctx) => drawBulbArrow(g, conv, rect, candles, model as BulbArrowModel, ctx),
+  },
+  [bulbMtf.id]: {
+    compute: computeBulbMtfModel,
+    draw: (g, conv, rect, candles, model, ctx) => drawBulbMtf(g, conv, rect, candles, model as BulbMtfModel, ctx),
+    strategy: { name: 'Bulb MTF (4H + 2H + 1H bulb → 1H arrow, exit at next 1H bulb)', trades: bulbMtfTrades },
   },
   [flyingCpr.id]: {
     compute: computeFlyingCprModel,
@@ -1801,6 +1813,7 @@ export const CUSTOM_INDICATORS: IndicatorDef[] = [
   sessionsIndicator,
   sessionsV2Indicator,
   marketStructure,
+  smcTopDown,
   theMap,
   theMapV2,
   theMapV3,
@@ -1817,6 +1830,7 @@ export const CUSTOM_INDICATORS: IndicatorDef[] = [
   hlBlocks,
   aiTrades,
   bulbArrow,
+  bulbMtf,
   flyingCpr,
   tpoFade,
   fvgMid,
