@@ -340,7 +340,7 @@ export interface RzArrowEntryInput {
   /** Higher timeframes with the RZ label, and their RZ prices. */
   rzTfs: string[]
   rzPrices: number[]
-  /** Arrow candles after the one the label sits on (0 = the same candle). */
+  /** Arrow candles after the one the label sits on (0 = the same candle, negative = the arrow came first). */
   after: number
   entry: number
   stop: number
@@ -354,7 +354,9 @@ export function textRzArrowEntry(i: RzArrowEntryInput): string {
   const buy = i.side === 1
   const name = esc(SYMBOL_INFO[i.symbol].name)
   const rz = i.rzTfs.join(' + ')
-  const when = i.after === 0 ? `on the same ${esc(i.tf)} candle as the label` : `${i.after} candle${i.after > 1 ? 's' : ''} after the label (${esc(i.tf)})`
+  const n = Math.abs(i.after)
+  const cs = `${n} candle${n > 1 ? 's' : ''}`
+  const when = i.after === 0 ? `on the same ${esc(i.tf)} candle as the label` : i.after > 0 ? `${cs} after the label (${esc(i.tf)})` : `first, ${cs} before the label (${esc(i.tf)}), no opposite arrow in between`
   return [
     `${buy ? '🟢' : '🔴'} <b>${name} ${buy ? 'BUY' : 'SELL'} — RZ ${esc(rz)} · ${esc(i.tf)} ${buy ? 'up' : 'down'} arrow</b>`,
     `${buy ? 'Green' : 'Red'} RZ ${i.rzTfs.map((t, k) => `${esc(t)} <code>${fmtPrice(i.symbol, i.rzPrices[k])}</code>`).join(', ')}`,

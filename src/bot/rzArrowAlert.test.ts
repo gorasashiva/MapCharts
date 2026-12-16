@@ -62,16 +62,38 @@ describe('rzArrowTrades (4H / 3H RZ + 30m / 1H arrow)', () => {
     const rz = new Set(trades.flatMap((t) => t.rzTfs))
     expect(rz.has('4H') && rz.has('3H')).toBe(true)
     expect(trades.some((t) => t.after === 0)).toBe(true) // the arrow on the very candle the label sits on
+    expect(trades.some((t) => t.after > 0)).toBe(true) // label first
+    expect(trades.some((t) => t.after < 0)).toBe(true) // arrow first
   })
 
-  it('each trade: the higher-timeframe zone is on at the arrow, arrow the same way within 3 candles, stop at the swing', () => {
+  it('arrow first: the label appears on the entry candle, no opposite arrow from the arrow to the entry', () => {
+    const first = trades.filter((t) => t.after < 0)
+    for (const t of first) {
+      const atf = t.tf === '30m' ? f.m : f.h1
+      const arrows = rsiSmaArrows(atf.bars, 14, 14)
+      const a = atf.bars.findIndex((b) => b.time === t.arrowTime)
+      const k = atf.bars.findIndex((b) => b.time + atf.tfMs === t.entryT)
+      expect(k - a).toBe(-t.after)
+      expect(k - a).toBeLessThanOrEqual(3)
+      for (let m = a + 1; m <= k; m++) expect(arrows[m]).not.toBe(-t.side)
+      expect(arrows[k]).not.toBe(t.side)
+      expect(t.rzT).toBe(t.entryT) // the label was placed (or moved) on the entry candle
+      // and it was not on yet (or sat elsewhere) at the previous close
+      t.rzTfs.forEach((name, i) => {
+        const before = zoneAt(m30, name === '4H' ? 240 : 180, t.entryT - atf.tfMs)
+        expect(before.st === (t.side === 1 ? 2 : 1) && before.price === t.rzPrices[i]).toBe(false)
+      })
+    }
+  })
+
+  it('each trade: the higher-timeframe zone is on at the entry, arrow the same way within 3 candles, stop at the swing', () => {
     for (const t of trades) {
       const atf = t.tf === '30m' ? f.m : f.h1
-      const k = atf.bars.findIndex((b) => b.time === t.arrowTime)
-      expect(rsiSmaArrows(atf.bars, 14, 14)[k]).toBe(t.side)
-      expect(t.after).toBeGreaterThanOrEqual(0)
-      expect(t.after).toBeLessThanOrEqual(3)
-      expect(t.entryT).toBe(atf.bars[k].time + atf.tfMs)
+      const a = atf.bars.findIndex((b) => b.time === t.arrowTime)
+      expect(rsiSmaArrows(atf.bars, 14, 14)[a]).toBe(t.side)
+      expect(Math.abs(t.after)).toBeLessThanOrEqual(3)
+      const k = atf.bars.findIndex((b) => b.time + atf.tfMs === t.entryT)
+      expect(k).toBe(t.after >= 0 ? a : a - t.after)
       expect(t.entry).toBe(atf.bars[k].close)
       t.rzTfs.forEach((name, i) => {
         const z = zoneAt(m30, name === '4H' ? 240 : 180, t.entryT)
@@ -94,11 +116,11 @@ describe('rzArrowTrades (4H / 3H RZ + 30m / 1H arrow)', () => {
       const end = part[part.length - 1].time + M30
       const got = run(part)
       const want = trades.filter((t) => t.entryT <= end)
-      const sig = (t: (typeof trades)[number]) => [t.tf, t.side, t.arrowTime, t.rzTfs.join('+'), t.entry, t.stop]
+      const sig = (t: (typeof trades)[number]) => [t.tf, t.side, t.arrowTime, t.entryT, t.rzTfs.join('+'), t.entry, t.stop]
       expect(got.map(sig)).toEqual(want.map(sig))
       for (const g of got) {
         if (g.exitT === null) continue
-        const w = want.find((t) => t.tf === g.tf && t.arrowTime === g.arrowTime)!
+        const w = want.find((t) => t.tf === g.tf && t.entryT === g.entryT && t.side === g.side)!
         expect([g.exitT, g.exit, g.exitReason]).toEqual([w.exitT, w.exit, w.exitReason])
       }
     }

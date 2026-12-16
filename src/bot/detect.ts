@@ -338,7 +338,7 @@ export function rzArrowAlerts(symbol: BotSymbol, htfs: RzTf[], arrowTfs: RzTf[],
   if (!fine.bars.length) return out
   const names = exitTfs.map((t) => t.name)
   for (const t of rzArrowTrades(htfs, arrowTfs, exitTfs, fine)) {
-    const entryKey = `rzarrow|${symbol}|${t.tf}|${t.side}|${t.arrowTime}`
+    const entryKey = `rzarrow|${symbol}|${t.tf}|${t.side}|${t.entryT}`
     const common = { kind: 'rzarrow' as const, symbol, tf: t.tf, side: t.side, scene: emptyScene([], t.tf), textOnly: true }
     if (t.entryT > sinceClose) {
       const text = textRzArrowEntry({ symbol, tf: t.tf, side: t.side, rzTfs: t.rzTfs, rzPrices: t.rzPrices, after: t.after, entry: t.entry, stop: t.stop, entryT: t.entryT, exitTfs: names })

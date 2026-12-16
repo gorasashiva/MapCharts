@@ -408,8 +408,8 @@ export function htfUpTo(htf: MtfBar[], chart: MtfBar[], chartMs: number, tfMs: n
 
 // ---------------------------------------------------------------------------
 // Higher-timeframe RZ + lower-timeframe arrow (Telegram): a Reversal Zone label on 4H / 3H (read as the live chart
-// shows it, forming candle included), then an RSI-SMA arrow the same way on the 30m or 1H candle the label sits on
-// or within the next 3 of those candles.
+// shows it, forming candle included) and an RSI-SMA arrow the same way on 30m or 1H: the arrow on the label's candle
+// or within the next 3, or the arrow first and the label within the next 3 with no opposite arrow in between.
 // Stop: the swing beyond the zone (the RZ low for a buy, high for a sell, or lower / higher if price went past it
 // before the arrow). Exit: the first opposite bulb on the exit timeframes after the entry, or the stop.
 // ---------------------------------------------------------------------------
@@ -444,7 +444,10 @@ export interface RzArrowTrade {
   rzT: number
   /** Open time of the arrow candle; the entry is its close, at `entryT`. */
   arrowTime: number
-  /** Arrow candles after the label's candle (0 = the arrow is on the candle the label sits on). */
+  /**
+   * Arrow candles after the label's candle (0 = the arrow is on the candle the label sits on); negative = the arrow
+   * came first, that many candles before the label, with no opposite arrow in between.
+   */
   after: number
   entryT: number
   entry: number
@@ -550,6 +553,8 @@ function newBulbs(tfs: RzTf[], o: MtfOptions): { t: number; st: number; tf: stri
  * Every higher-timeframe RZ + arrow trade. `htfs` = the RZ timeframes (4H, 3H), `arrowTfs` = the arrow timeframes
  * (30m, 1H, each its own trades), `exitTfs` = the bulb timeframes that close a trade, `fine` = the smallest closed
  * candles (30m): the zones are read at each of its closes, and the stop is checked on it. Arrow / exit candles closed.
+ * Either order counts: label then arrow (same candle or the next `window`), or arrow then label (label within the
+ * next `window` candles, no opposite arrow in between). Entry at the close of the candle that completes the pair.
  * At most one trade per zone and arrow timeframe.
  */
 export function rzArrowTrades(htfs: RzTf[], arrowTfs: RzTf[], exitTfs: RzTf[], fine: RzTf, opts: Partial<MtfOptions & RzArrowOptions> = {}): RzArrowTrade[] {
@@ -568,62 +573,75 @@ export function rzArrowTrades(htfs: RzTf[], arrowTfs: RzTf[], exitTfs: RzTf[], f
       const ck = bars[k].time + atf.tfMs
       // each zone as the chart shows it at this arrow candle's close
       const now = zones.map((z) => z.at.get(ck) ?? null)
-      const side = arrows[k]
-      if (!side) continue
-      const want = side === 1 ? 2 : 1
-      const hit: { zi: number; s: RzState }[] = []
-      zones.forEach((z, zi) => {
-        const s = now[zi]
-        if (!s || s.st !== want || used.has(`${z.name}|${s.phase}`)) return
-        // arrow candles from the one the label sits on (the one containing the close that placed it) to this one
-        const n = Math.round((ck - Math.ceil(s.labelT / atf.tfMs) * atf.tfMs) / atf.tfMs)
-        if (n >= 0 && n <= o.window) hit.push({ zi, s })
-      })
-      if (!hit.length) continue
-      const rzT = Math.ceil(Math.min(...hit.map((h) => h.s.labelT)) / atf.tfMs) * atf.tfMs // close of the label's arrow candle
-      // the swing: the zone's extreme, or beyond it if price went further on the arrow timeframe since the label
-      let stop = side === 1 ? Math.min(...hit.map((h) => h.s.price)) : Math.max(...hit.map((h) => h.s.price))
-      for (let m = k; m >= 0 && bars[m].time + atf.tfMs >= rzT; m--) stop = side === 1 ? Math.min(stop, bars[m].low) : Math.max(stop, bars[m].high)
-      const entry = bars[k].close
-      if (side === 1 ? entry <= stop : entry >= stop) continue
-      for (const h of hit) used.add(`${zones[h.zi].name}|${h.s.phase}`)
-      const tr: RzArrowTrade = {
-        tf: atf.name,
-        side: side as 1 | -1,
-        rzTfs: hit.map((h) => zones[h.zi].name),
-        rzPrices: hit.map((h) => h.s.price),
-        rzT,
-        arrowTime: bars[k].time,
-        after: Math.round((ck - rzT) / atf.tfMs),
-        entryT: ck,
-        entry,
-        stop,
-        exitT: null,
-        exit: null,
-        exitReason: null,
-        exitTf: null,
-      }
-      let stopT = Infinity
-      for (const c of fine.bars) {
-        if (c.time < ck) continue
-        if (side === 1 ? c.low <= stop : c.high >= stop) {
-          stopT = c.time + fine.tfMs
-          break
+      for (const side of [1, -1] as const) {
+        const want = side === 1 ? 2 : 1 // buy needs a bottom (green) zone, sell a top (red) one
+        const hit: { zi: number; s: RzState; arrow: number }[] = []
+        zones.forEach((z, zi) => {
+          const s = now[zi]
+          if (!s || s.st !== want || used.has(`${z.name}|${s.phase}`)) return
+          // arrow candles from the one the label sits on (the one containing the close that placed it) to this one
+          const n = Math.round((ck - Math.ceil(s.labelT / atf.tfMs) * atf.tfMs) / atf.tfMs)
+          if (arrows[k] === side) {
+            // label first (or on the same candle), arrow now
+            if (n >= 0 && n <= o.window) hit.push({ zi, s, arrow: k })
+          } else if (n === 0 && arrows[k] !== -side) {
+            // arrow first, label now: a same-way arrow within the last `window` candles, no opposite arrow since
+            for (let m = k - 1; m >= Math.max(0, k - o.window); m--) {
+              if (arrows[m] === -side) break
+              if (arrows[m] === side) {
+                hit.push({ zi, s, arrow: m })
+                break
+              }
+            }
+          }
+        })
+        if (!hit.length) continue
+        const ai = Math.max(...hit.map((h) => h.arrow))
+        const rzT = Math.ceil(Math.min(...hit.map((h) => h.s.labelT)) / atf.tfMs) * atf.tfMs // close of the label's arrow candle
+        // the swing: the zone's extreme, or beyond it if price went further on the arrow timeframe since the label
+        let stop = side === 1 ? Math.min(...hit.map((h) => h.s.price)) : Math.max(...hit.map((h) => h.s.price))
+        for (let m = k; m >= 0 && bars[m].time + atf.tfMs >= rzT; m--) stop = side === 1 ? Math.min(stop, bars[m].low) : Math.max(stop, bars[m].high)
+        const entry = bars[k].close
+        if (side === 1 ? entry <= stop : entry >= stop) continue
+        for (const h of hit) used.add(`${zones[h.zi].name}|${h.s.phase}`)
+        const tr: RzArrowTrade = {
+          tf: atf.name,
+          side,
+          rzTfs: hit.map((h) => zones[h.zi].name),
+          rzPrices: hit.map((h) => h.s.price),
+          rzT,
+          arrowTime: bars[ai].time,
+          after: ai === k ? Math.round((ck - rzT) / atf.tfMs) : ai - k,
+          entryT: ck,
+          entry,
+          stop,
+          exitT: null,
+          exit: null,
+          exitReason: null,
+          exitTf: null,
         }
+        let stopT = Infinity
+        for (const c of fine.bars) {
+          if (c.time < ck) continue
+          if (side === 1 ? c.low <= stop : c.high >= stop) {
+            stopT = c.time + fine.tfMs
+            break
+          }
+        }
+        const bulb = bulbs.find((b) => b.st === (side === 1 ? 1 : 2) && b.t > ck) // buy exits on a red (top) bulb, sell on a green one
+        if (stopT !== Infinity && (!bulb || stopT <= bulb.t)) {
+          tr.exitT = stopT
+          tr.exit = stop
+          tr.exitReason = 'stop'
+        } else if (bulb) {
+          const fc = fine.bars.find((c) => c.time + fine.tfMs === bulb.t)
+          tr.exitT = bulb.t
+          tr.exit = fc ? fc.close : NaN
+          tr.exitReason = 'bulb'
+          tr.exitTf = bulb.tf
+        }
+        trades.push(tr)
       }
-      const bulb = bulbs.find((b) => b.st === want % 2 + 1 && b.t > ck) // buy exits on a red (top) bulb, sell on a green one
-      if (stopT !== Infinity && (!bulb || stopT <= bulb.t)) {
-        tr.exitT = stopT
-        tr.exit = stop
-        tr.exitReason = 'stop'
-      } else if (bulb) {
-        const fc = fine.bars.find((c) => c.time + fine.tfMs === bulb.t)
-        tr.exitT = bulb.t
-        tr.exit = fc ? fc.close : NaN
-        tr.exitReason = 'bulb'
-        tr.exitTf = bulb.tf
-      }
-      trades.push(tr)
     }
   }
   return trades.sort((a, b) => a.entryT - b.entryT || a.tf.localeCompare(b.tf))
