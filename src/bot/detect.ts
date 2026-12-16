@@ -329,26 +329,24 @@ export function bulbMtfAlerts(symbol: BotSymbol, base: Candle[], slots: MtfAlign
 // ---------------------------------------------------------------- RZ + arrow trades -------------------------------
 
 /**
- * Entry and exit alerts (text only) of the Bulb and arrow MTF Reversal Zone + arrow trades on `tfs` (closed candles,
- * smallest timeframe first: it also checks the stop). Only events at a candle close after `sinceClose` are returned;
- * an exit is sent only if its entry was (`requires`).
+ * Entry and exit alerts (text only) of the higher-timeframe RZ + arrow trades: RZ labels on `htfs` (4H / 3H), arrows
+ * on `arrowTfs` (30m / 1H, separate alerts), exits on `exitTfs` bulbs; `fine` = the smallest closed candles. Only
+ * events at a close after `sinceClose` are returned; an exit is sent only if its entry was (`requires`).
  */
-export function rzArrowAlerts(symbol: BotSymbol, tfs: RzTf[], sinceClose: number): Alert[] {
+export function rzArrowAlerts(symbol: BotSymbol, htfs: RzTf[], arrowTfs: RzTf[], exitTfs: RzTf[], fine: RzTf, sinceClose: number): Alert[] {
   const out: Alert[] = []
-  if (!tfs.length || !tfs[0].bars.length) return out
-  const fine = tfs[0]
-  const names = tfs.map((t) => t.name)
-  for (const t of rzArrowTrades(tfs, fine.bars, fine.tfMs)) {
-    const tf = tfs.find((x) => x.name === t.tf)!
+  if (!fine.bars.length) return out
+  const names = exitTfs.map((t) => t.name)
+  for (const t of rzArrowTrades(htfs, arrowTfs, exitTfs, fine)) {
     const entryKey = `rzarrow|${symbol}|${t.tf}|${t.side}|${t.arrowTime}`
     const common = { kind: 'rzarrow' as const, symbol, tf: t.tf, side: t.side, scene: emptyScene([], t.tf), textOnly: true }
     if (t.entryT > sinceClose) {
-      const text = textRzArrowEntry({ symbol, tf: t.tf, side: t.side, rzPrice: t.rzPrice, after: Math.round((t.arrowTime - t.rzTime) / tf.tfMs), entry: t.entry, stop: t.stop, entryT: t.entryT, exitTfs: names })
-      out.push({ ...common, key: entryKey, time: t.entryT, headline: `${t.side === 1 ? 'BUY' : 'SELL'} · RZ ${t.tf} + arrow`, caption: text, simple: text })
+      const text = textRzArrowEntry({ symbol, tf: t.tf, side: t.side, rzTfs: t.rzTfs, rzPrices: t.rzPrices, after: t.after, entry: t.entry, stop: t.stop, entryT: t.entryT, exitTfs: names })
+      out.push({ ...common, key: entryKey, time: t.entryT, headline: `${t.side === 1 ? 'BUY' : 'SELL'} · RZ ${t.rzTfs.join('+')} + ${t.tf} arrow`, caption: text, simple: text })
     }
     if (t.exitT !== null && t.exitT > sinceClose && t.exitReason && Number.isFinite(t.exit)) {
-      const text = textRzArrowExit({ symbol, tf: t.tf, side: t.side, entry: t.entry, entryT: t.entryT, stop: t.stop, exit: t.exit as number, exitT: t.exitT, reason: t.exitReason, exitTf: t.exitTf })
-      out.push({ ...common, key: `${entryKey}|exit`, time: t.exitT, headline: `${t.side === 1 ? 'BUY' : 'SELL'} exit · RZ ${t.tf}`, caption: text, simple: text, requires: entryKey })
+      const text = textRzArrowExit({ symbol, tf: t.tf, side: t.side, entry: t.entry, entryT: t.entryT, stop: t.stop, exit: t.exit as number, exitT: t.exitT, reason: t.exitReason, exitTf: t.exitTf, rzTfs: t.rzTfs })
+      out.push({ ...common, key: `${entryKey}|exit`, time: t.exitT, headline: `${t.side === 1 ? 'BUY' : 'SELL'} exit · ${t.tf}`, caption: text, simple: text, requires: entryKey })
     }
   }
   return out.sort((a, b) => a.time - b.time)

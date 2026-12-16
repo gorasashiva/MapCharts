@@ -110,18 +110,24 @@ export function parseConfig(input: unknown): BotConfig {
       const syms = input.rzArrow.symbols ?? ['XAUTUSD']
       if (!Array.isArray(syms) || !syms.length) throw new Error('rzArrow: symbols must be a non-empty list')
       for (const s of syms) if (!BOT_SYMBOLS.includes(s as BotSymbol)) throw new Error(`rzArrow: "${String(s)}" is not one of ${BOT_SYMBOLS.join(', ')}`)
-      const tfs = input.rzArrow.tfs ?? ['30m', '1h']
-      if (!Array.isArray(tfs) || !tfs.length) throw new Error('rzArrow: tfs must be a non-empty list')
-      for (const t of tfs) if (!RZ_TFS.includes(t as string)) throw new Error(`rzArrow: timeframe "${String(t)}" is not one of ${RZ_TFS.join(', ')}`)
-      const uniq = [...new Set(tfs as string[])].sort((a, b) => TF_SECONDS[a] - TF_SECONDS[b])
-      c.rzArrow = { symbols: [...new Set(syms as BotSymbol[])], tfs: uniq }
-    } else throw new Error('rzArrow must be null or {"symbols": ["XAUTUSD"], "tfs": ["30m", "1h"]}')
+      const list = (key: string, def: string[], allowed: string[]): string[] => {
+        const v = (input.rzArrow as Record<string, unknown>)[key] ?? def
+        if (!Array.isArray(v) || !v.length) throw new Error(`rzArrow: ${key} must be a non-empty list`)
+        for (const t of v) if (!allowed.includes(t as string)) throw new Error(`rzArrow: ${key} "${String(t)}" is not one of ${allowed.join(', ')}`)
+        return [...new Set(v as string[])].sort((a, b) => RZ_SEC[a] - RZ_SEC[b])
+      }
+      const tfs = list('tfs', ['30m', '1h'], RZ_TFS)
+      c.rzArrow = { symbols: [...new Set(syms as BotSymbol[])], htfs: list('htfs', ['3h', '4h'], RZ_HTFS).reverse(), tfs, exitTfs: list('exitTfs', tfs, RZ_TFS) }
+    } else throw new Error('rzArrow must be null or {"symbols": ["XAUTUSD"], "htfs": ["4h", "3h"], "tfs": ["30m", "1h"]}')
   }
   return c
 }
 
 /** Timeframes the feed has native candles for, usable by the RZ + arrow alerts. */
 const RZ_TFS = ['15m', '30m', '1h', '2h', '4h']
+/** RZ timeframes: 3H is built from 1H candles (the feed has none). */
+const RZ_HTFS = ['1h', '2h', '3h', '4h']
+const RZ_SEC: Record<string, number> = { ...TF_SECONDS, '3h': 10800 }
 
 /** Number of watchers a config will run (symbols × watcher entries), for the start-up message. */
 export function countWatchers(c: BotConfig): number {

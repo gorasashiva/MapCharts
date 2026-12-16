@@ -6,7 +6,7 @@ import { aggregateMtf, fSwing, rsiSmaArrows, rzArrowTrades, MTF_DEFAULTS, type M
 const M30 = 1_800_000
 const H = 3_600_000
 
-/** 30m candles: a seeded random walk with slow swings, so zones, arrows and bulbs all appear. */
+/** 30m candles: a seeded random walk with swings, so 4H / 3H zones, 30m / 1H arrows and bulbs all appear. */
 function series(n: number, seed = 7): MtfBar[] {
   let s = seed
   const rnd = (): number => {
@@ -18,51 +18,69 @@ function series(n: number, seed = 7): MtfBar[] {
   const t0 = Date.UTC(2026, 8, 1)
   for (let i = 0; i < n; i++) {
     const o = p
-    p += (rnd() - 0.5) * 8 + Math.sin(i / 25) * 2.5
+    p += (rnd() - 0.5) * 10 + Math.sin(i / 40) * 3
     out.push({ time: t0 + i * M30, open: o, high: Math.max(o, p) + rnd() * 3, low: Math.min(o, p) - rnd() * 3, close: p })
   }
   return out
 }
 
-const tfsOf = (m30: MtfBar[]): RzTf[] => {
-  const last = m30[m30.length - 1].time + M30
-  return [
-    { name: '30m', tfMs: M30, bars: m30 },
-    { name: '1H', tfMs: H, bars: aggregateMtf(m30, 60).filter((b) => b.time + H <= last) },
-  ]
+/** Closed candles of every timeframe at the close of the last 30m candle. */
+function frames(m30: MtfBar[]): { h4: RzTf; h3: RzTf; h1: RzTf; m: RzTf } {
+  const end = m30[m30.length - 1].time + M30
+  const agg = (min: number): MtfBar[] => aggregateMtf(m30, min).filter((b) => b.time + min * 60_000 <= end)
+  return {
+    h4: { name: '4H', tfMs: 4 * H, bars: agg(240) },
+    h3: { name: '3H', tfMs: 3 * H, bars: agg(180) },
+    h1: { name: '1H', tfMs: H, bars: agg(60) },
+    m: { name: '30m', tfMs: M30, bars: m30 },
+  }
 }
 
-describe('rzArrowTrades', () => {
-  const m30 = series(1500)
-  const tfs = tfsOf(m30)
-  const trades = rzArrowTrades(tfs, m30, M30)
+const run = (m30: MtfBar[]) => {
+  const f = frames(m30)
+  return rzArrowTrades([f.h4, f.h3], [f.m, f.h1], [f.m, f.h1], f.m)
+}
 
-  it('finds both buys and sells on both timeframes', () => {
+/** The 4H / 3H RZ as the chart shows it at a 30m close: closed candles plus the forming one, from 30m candles. */
+function zoneAt(m30: MtfBar[], tfMin: number, close: number): { st: number; price: number } {
+  const upTo = m30.filter((b) => b.time + M30 <= close)
+  const bars = aggregateMtf(upTo, tfMin)
+  const sw = fSwing(bars, tfMin * 60_000, MTF_DEFAULTS.rzRsiLen, MTF_DEFAULTS.obLevel, MTF_DEFAULTS.osLevel)
+  const last = sw[sw.length - 1]
+  return { st: last.st, price: last.st === 1 ? last.hh : last.ll }
+}
+
+describe('rzArrowTrades (4H / 3H RZ + 30m / 1H arrow)', () => {
+  const m30 = series(2400)
+  const f = frames(m30)
+  const trades = run(m30)
+
+  it('finds buys and sells, on 30m and on 1H, from 4H and from 3H labels', () => {
     expect(trades.some((t) => t.side === 1)).toBe(true)
     expect(trades.some((t) => t.side === -1)).toBe(true)
     expect(new Set(trades.map((t) => t.tf))).toEqual(new Set(['30m', '1H']))
+    const rz = new Set(trades.flatMap((t) => t.rzTfs))
+    expect(rz.has('4H') && rz.has('3H')).toBe(true)
+    expect(trades.some((t) => t.after === 0)).toBe(true) // the arrow on the very candle the label sits on
   })
 
-  it('each trade: RZ label candle, then a same-way arrow within 3 candles, stop = trigger extreme, exit after entry', () => {
+  it('each trade: the higher-timeframe zone is on at the arrow, arrow the same way within 3 candles, stop at the swing', () => {
     for (const t of trades) {
-      const tf = tfs.find((x) => x.name === t.tf)!
-      const bars = tf.bars
-      const j = bars.findIndex((b) => b.time === t.rzTime)
-      const k = bars.findIndex((b) => b.time === t.arrowTime)
-      const rz = fSwing(bars, tf.tfMs, MTF_DEFAULTS.rzRsiLen, MTF_DEFAULTS.obLevel, MTF_DEFAULTS.osLevel)
-      const arrows = rsiSmaArrows(bars, 14, 14)
-      // the label candle is the zone's extreme so far, inside the zone that is still on at the arrow
-      expect(rz[k].st).toBe(t.side === 1 ? 2 : 1)
-      for (let m = j; m <= k; m++) expect(rz[m].st).toBe(rz[k].st)
-      expect(t.side === 1 ? bars[j].low : bars[j].high).toBe(t.rzPrice)
-      expect(t.stop).toBe(t.rzPrice)
-      expect(k - j).toBeGreaterThanOrEqual(0)
-      expect(k - j).toBeLessThanOrEqual(3)
-      expect(arrows[k]).toBe(t.side)
-      const win = bars.slice(j, k + 1)
-      expect(t.stop).toBe(t.side === 1 ? Math.min(...win.map((b) => b.low)) : Math.max(...win.map((b) => b.high)))
-      expect(t.entry).toBe(bars[k].close)
-      expect(t.entryT).toBe(bars[k].time + tf.tfMs)
+      const atf = t.tf === '30m' ? f.m : f.h1
+      const k = atf.bars.findIndex((b) => b.time === t.arrowTime)
+      expect(rsiSmaArrows(atf.bars, 14, 14)[k]).toBe(t.side)
+      expect(t.after).toBeGreaterThanOrEqual(0)
+      expect(t.after).toBeLessThanOrEqual(3)
+      expect(t.entryT).toBe(atf.bars[k].time + atf.tfMs)
+      expect(t.entry).toBe(atf.bars[k].close)
+      t.rzTfs.forEach((name, i) => {
+        const z = zoneAt(m30, name === '4H' ? 240 : 180, t.entryT)
+        expect(z.st).toBe(t.side === 1 ? 2 : 1)
+        expect(z.price).toBe(t.rzPrices[i])
+      })
+      // the stop is at or beyond every matched RZ price, and on the right side of the entry
+      for (const p of t.rzPrices) expect(t.side === 1 ? t.stop <= p : t.stop >= p).toBe(true)
+      expect(t.side === 1 ? t.stop < t.entry : t.stop > t.entry).toBe(true)
       if (t.exitT !== null) {
         expect(t.exitT).toBeGreaterThan(t.entryT)
         if (t.exitReason === 'stop') expect(t.exit).toBe(t.stop)
@@ -70,58 +88,60 @@ describe('rzArrowTrades', () => {
     }
   })
 
-  it('no look-ahead: trades found with history cut at any point match the full run up to that point', () => {
-    for (const cut of [600, 777, 1000, 1234]) {
+  it('no look-ahead: with history cut at any 30m close, the trades so far are the same', () => {
+    for (const cut of [900, 1111, 1500, 2001]) {
       const part = m30.slice(0, cut)
       const end = part[part.length - 1].time + M30
-      const got = rzArrowTrades(tfsOf(part), part, M30)
+      const got = run(part)
       const want = trades.filter((t) => t.entryT <= end)
-      expect(got.map((t) => [t.tf, t.side, t.arrowTime, t.entry, t.stop])).toEqual(want.map((t) => [t.tf, t.side, t.arrowTime, t.entry, t.stop]))
-      // an exit already known at the cut is the same exit as in the full run
+      const sig = (t: (typeof trades)[number]) => [t.tf, t.side, t.arrowTime, t.rzTfs.join('+'), t.entry, t.stop]
+      expect(got.map(sig)).toEqual(want.map(sig))
       for (const g of got) {
         if (g.exitT === null) continue
-        const f = want.find((t) => t.tf === g.tf && t.arrowTime === g.arrowTime)!
-        expect([g.exitT, g.exit, g.exitReason]).toEqual([f.exitT, f.exit, f.exitReason])
+        const w = want.find((t) => t.tf === g.tf && t.arrowTime === g.arrowTime)!
+        expect([g.exitT, g.exit, g.exitReason]).toEqual([w.exitT, w.exit, w.exitReason])
       }
     }
   })
 })
 
 describe('rzArrowAlerts', () => {
-  const m30 = series(1500)
-  const tfs = tfsOf(m30)
-  const all = rzArrowAlerts('XAUTUSD', tfs, m30[0].time)
+  const m30 = series(2400)
+  const f = frames(m30)
+  const alerts = (since: number) => rzArrowAlerts('XAUTUSD', [f.h4, f.h3], [f.m, f.h1], [f.m, f.h1], f.m, since)
+  const all = alerts(m30[0].time)
 
-  it('posts entry and exit as text only, and an exit needs its entry', () => {
+  it('posts entries and exits as text, 30m and 1H separately, and an exit needs its entry', () => {
     const entries = all.filter((a) => !a.key.endsWith('|exit'))
     const exits = all.filter((a) => a.key.endsWith('|exit'))
     expect(entries.length).toBeGreaterThan(0)
     expect(exits.length).toBeGreaterThan(0)
+    expect(new Set(entries.map((a) => a.tf))).toEqual(new Set(['30m', '1H']))
     for (const a of all) expect(a.textOnly).toBe(true)
     for (const e of exits) expect(entries.map((a) => a.key)).toContain(e.requires)
     const buy = entries.find((a) => a.side === 1)!
-    expect(buy.simple).toContain('BUY — RZ')
-    expect(buy.simple).toContain('lowest low of the trigger')
+    expect(buy.simple).toMatch(/BUY — RZ (4H|3H)/)
+    expect(buy.simple).toContain('RZ swing low')
     expect(buy.simple).toContain('first red bulb on 30m or 1H')
     const sell = entries.find((a) => a.side === -1)!
-    expect(sell.simple).toContain('highest high of the trigger')
+    expect(sell.simple).toContain('RZ swing high')
     expect(sell.simple).toContain('first green bulb on 30m or 1H')
   })
 
   it('returns only events that closed after `sinceClose`', () => {
     const cut = all[Math.floor(all.length / 2)].time
-    const later = rzArrowAlerts('XAUTUSD', tfs, cut)
-    expect(later.map((a) => a.key)).toEqual(all.filter((a) => a.time > cut).map((a) => a.key))
+    expect(alerts(cut).map((a) => a.key)).toEqual(all.filter((a) => a.time > cut).map((a) => a.key))
   })
 })
 
 describe('rzArrow config', () => {
-  it('defaults to gold on 30m and 1H, smallest timeframe first', () => {
+  it('defaults to gold: RZ on 4H and 3H, arrows and exits on 30m and 1H', () => {
     const c = parseConfig({ rzArrow: {} })
-    expect(c.rzArrow).toEqual({ symbols: ['XAUTUSD'], tfs: ['30m', '1h'] })
+    expect(c.rzArrow).toEqual({ symbols: ['XAUTUSD'], htfs: ['4h', '3h'], tfs: ['30m', '1h'], exitTfs: ['30m', '1h'] })
     expect(parseConfig({ rzArrow: { tfs: ['1h', '30m'] } }).rzArrow?.tfs).toEqual(['30m', '1h'])
     expect(countWatchers({ ...c, symbols: [], bulbMtf: null })).toBe(1)
     expect(() => parseConfig({ rzArrow: { tfs: ['3h'] } })).toThrow(/3h/)
+    expect(() => parseConfig({ indibot: [{ tf: '3h' }] })).toThrow(/3h/)
     expect(parseConfig({}).rzArrow).toBeNull()
   })
 })

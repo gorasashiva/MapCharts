@@ -146,11 +146,11 @@ export interface BotConfig {
    */
   bulbMtf: { symbols: BotSymbol[] } | null
   /**
-   * Bulb and arrow MTF trade alerts, text only: a Reversal Zone label, then an RSI-SMA arrow the same way on that
-   * timeframe on the RZ candle or within the next 3 candles = entry (stop: lowest low / highest high from the RZ
-   * candle to the arrow candle); exit on the first opposite bulb on any of `tfs` after the entry. null = off.
+   * Bulb and arrow MTF trade alerts, text only: an RZ label on `htfs` (4H / 3H), then an RSI-SMA arrow the same way
+   * on a `tfs` candle (30m / 1H, separate alerts) on the label's candle or within the next 3. Stop: the RZ swing.
+   * Exit: the first opposite bulb on `exitTfs` after the entry. null = off.
    */
-  rzArrow: { symbols: BotSymbol[]; tfs: string[] } | null
+  rzArrow: { symbols: BotSymbol[]; htfs: string[]; tfs: string[]; exitTfs: string[] } | null
 }
 
 export const DEFAULT_CONFIG: BotConfig = {

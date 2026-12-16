@@ -334,10 +334,13 @@ export const both = <T>(detailed: (i: T) => string, simple: (i: T) => string, in
 
 export interface RzArrowEntryInput {
   symbol: BotSymbol
+  /** Arrow timeframe (30m / 1H). */
   tf: string
   side: 1 | -1
-  rzPrice: number
-  /** Candles between the RZ candle and the arrow candle (0 = the same candle). */
+  /** Higher timeframes with the RZ label, and their RZ prices. */
+  rzTfs: string[]
+  rzPrices: number[]
+  /** Arrow candles after the one the label sits on (0 = the same candle). */
   after: number
   entry: number
   stop: number
@@ -350,13 +353,15 @@ const orList = (xs: string[]): string => (xs.length > 1 ? `${xs.slice(0, -1).joi
 export function textRzArrowEntry(i: RzArrowEntryInput): string {
   const buy = i.side === 1
   const name = esc(SYMBOL_INFO[i.symbol].name)
-  const when = i.after === 0 ? 'on the same candle' : `${i.after} candle${i.after > 1 ? 's' : ''} later`
+  const rz = i.rzTfs.join(' + ')
+  const when = i.after === 0 ? `on the same ${esc(i.tf)} candle as the label` : `${i.after} candle${i.after > 1 ? 's' : ''} after the label (${esc(i.tf)})`
   return [
-    `${buy ? '🟢' : '🔴'} <b>${name} ${buy ? 'BUY' : 'SELL'} — RZ ${esc(i.tf)} + ${buy ? 'up' : 'down'} arrow</b>`,
-    `${buy ? 'Green' : 'Red'} RZ label on ${esc(i.tf)} (zone <code>${fmtPrice(i.symbol, i.rzPrice)}</code>), ${buy ? 'green up' : 'red down'} arrow ${when}.`,
+    `${buy ? '🟢' : '🔴'} <b>${name} ${buy ? 'BUY' : 'SELL'} — RZ ${esc(rz)} · ${esc(i.tf)} ${buy ? 'up' : 'down'} arrow</b>`,
+    `${buy ? 'Green' : 'Red'} RZ ${i.rzTfs.map((t, k) => `${esc(t)} <code>${fmtPrice(i.symbol, i.rzPrices[k])}</code>`).join(', ')}`,
+    `${buy ? 'Green up' : 'Red down'} arrow ${when}.`,
     '',
     `📍 Entry  <code>${fmtPrice(i.symbol, i.entry)}</code>  (${esc(i.tf)} close)`,
-    `🛑 Stop   <code>${fmtPrice(i.symbol, i.stop)}</code>  (${fmtDiff(i.symbol, i.stop - i.entry)}) — ${buy ? 'lowest low' : 'highest high'} of the trigger`,
+    `🛑 Stop   <code>${fmtPrice(i.symbol, i.stop)}</code>  (${fmtDiff(i.symbol, i.stop - i.entry)}) — ${esc(rz)} RZ swing ${buy ? 'low' : 'high'}`,
     `🚪 Exit   first ${buy ? 'red' : 'green'} bulb on ${esc(orList(i.exitTfs))}`,
     `⏱ ${fmtTime(i.entryT)}`,
   ].join('\n')
@@ -373,6 +378,7 @@ export interface RzArrowExitInput {
   exitT: number
   reason: 'bulb' | 'stop'
   exitTf: string | null
+  rzTfs: string[]
 }
 
 export function textRzArrowExit(i: RzArrowExitInput): string {
@@ -384,7 +390,7 @@ export function textRzArrowExit(i: RzArrowExitInput): string {
   const why = i.reason === 'stop' ? 'stop hit' : `${buy ? 'red' : 'green'} bulb on ${esc(i.exitTf ?? '')}`
   return [
     `${pts >= 0 ? '✅' : '❌'} <b>${name} ${buy ? 'BUY' : 'SELL'} exit — ${why}</b>`,
-    `Trade from RZ ${esc(i.tf)} + arrow, entered ${fmtTime(i.entryT)}`,
+    `Trade from RZ ${esc(i.rzTfs.join(' + '))} · ${esc(i.tf)} arrow, entered ${fmtTime(i.entryT)}`,
     '',
     `Entry <code>${fmtPrice(i.symbol, i.entry)}</code> → exit <code>${fmtPrice(i.symbol, i.exit)}</code>`,
     `Result <b>${fmtDiff(i.symbol, pts)}</b> points${r}`,
