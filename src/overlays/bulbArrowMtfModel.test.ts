@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { aggregateMtf, computeBulbArrowMtf, fSwing, mergeLive, securityIndex, type MtfBar, type MtfSlot } from './bulbArrowMtfModel'
+import { aggregateMtf, computeBulbArrowMtf, fSwing, htfUpTo, mergeLive, securityIndex, type MtfBar, type MtfSlot } from './bulbArrowMtfModel'
 
 const M15 = 900_000
 const H = 3_600_000
@@ -96,5 +96,28 @@ describe('mergeLive', () => {
     const merged = mergeLive(htf, chart, 4 * H)
     expect(JSON.stringify(htf)).toBe(before)
     expect(merged).toEqual(aggregateMtf(chart, 240))
+  })
+})
+
+describe('htfUpTo (bar replay)', () => {
+  it('never lets the replay cursor see an HTF candle past it', () => {
+    const all = series(20)
+    const h4All = aggregateMtf(all, 240) // what the feed returns: everything up to now
+    for (const cut of [400, 401, 415, 416, 1000]) {
+      const chart = all.slice(0, cut) // chart candles end at the replay cursor
+      const got = htfUpTo(h4All, chart, M15, 4 * H, true)
+      const want = aggregateMtf(chart, 240) // the 4H candles as they stood at the cursor
+      expect(got).toEqual(want)
+      const lastClose = chart[chart.length - 1].time + M15
+      expect(got.every((b) => b.time < lastClose)).toBe(true)
+      expect(Math.max(...got.map((b) => b.high))).toBe(Math.max(...chart.map((b) => b.high)))
+    }
+  })
+
+  it('live: keeps the feed candles and widens the forming one with chart ticks', () => {
+    const all = series(5)
+    const h4 = aggregateMtf(all, 240)
+    const got = htfUpTo(h4, all.slice(-8), M15, 4 * H, false)
+    expect(got).toEqual(h4)
   })
 })

@@ -7,7 +7,8 @@ import { computeEagleScalping, EAGLE_DEFAULTS, type EagleMode } from '../overlay
 import { computeSuperIndibot, SUPER_INDIBOT_DEFAULTS } from '../overlays/superIndibotModel.ts'
 import { computeFootprintSignals, FP_SETUP_LABEL, FP_SIGNAL_DEFAULTS, type FpBar, type FpSetup } from '../overlays/footprintSignalsModel.ts'
 import { computeHlBlocks, HL_BLOCKS_DEFAULTS } from '../overlays/hlBlocksModel.ts'
-import { barClose, both, captionBlock, captionEagle, captionFootprint, captionIndibot, simpleBlock, simpleEagle, simpleFootprint, simpleIndibot } from './format.ts'
+import { alignmentAt, type MtfAlignSlot } from '../overlays/bulbArrowMtfModel.ts'
+import { barClose, both, captionBlock, captionBulbMtf, captionEagle, captionFootprint, captionIndibot, simpleBlock, simpleBulbMtf, simpleEagle, simpleFootprint, simpleIndibot } from './format.ts'
 import { SYMBOL_INFO, TF_SECONDS, type Alert, type BotSymbol, type Scene, type SceneBox, type SceneLine } from './types.ts'
 
 /** Candles whose bar has fully closed at `now`. */
@@ -266,6 +267,61 @@ export function blockAlerts(symbol: BotSymbol, tf: string, candles: Candle[], si
       ...both(captionBlock, simpleBlock, { symbol, tf, side: z.side, formedAt: z.time, top: z.top, bottom: z.bottom, lowTfLevel: z.lowTfLevel, highTfLevel: z.highTfLevel, price, other: otherZ ? { side: otherZ.side, top: otherZ.top, bottom: otherZ.bottom } : undefined }),
       scene,
     })
+  }
+  return out
+}
+
+// ---------------------------------------------------------------- Bulb and arrow MTF -----------------------------
+
+/**
+ * After each closed 1H candle newer than `sinceTime`: one alert when the bulbs of all four top-down timeframes
+ * newly sit on the same side (all tops or all bottoms), and one when the Reversal Zones do. Each timeframe is read
+ * from its own candles (`slots`, e.g. the feed's 4H / 2H and 3H built from 1H) with the forming candle completed
+ * from the 1H candles, as the chart indicator shows it at that close. `base` = closed 1H candles.
+ */
+export function bulbMtfAlerts(symbol: BotSymbol, base: Candle[], slots: MtfAlignSlot[], sinceTime: number): Alert[] {
+  const baseMs = 3_600_000
+  const out: Alert[] = []
+  const n = base.length
+  if (n < 3) return out
+  let first = n - 1
+  while (first > 1 && base[first - 1].time > sinceTime) first--
+  let prev = alignmentAt(base, baseMs, slots, first - 1)
+  for (let i = first; i < n; i++) {
+    const cur = alignmentAt(base, baseMs, slots, i)
+    if (base[i].time > sinceTime) {
+      for (const type of ['bulb', 'rz'] as const) {
+        const st = type === 'bulb' ? cur.bulbAll : cur.rzAll
+        const was = type === 'bulb' ? prev.bulbAll : prev.rzAll
+        if (!st || st === was) continue
+        const readings = cur[type]
+        const top = st === 1
+        const start = Math.max(0, i - 72 + 1)
+        const scene = emptyScene(base.slice(start, i + 1), '1H')
+        for (const r of readings) if (Number.isFinite(r.price)) scene.lines.push({ price: r.price, label: `${r.tf} ${type === 'bulb' ? 'bulb' : 'RZ'}`, tone: top ? 'short' : 'long', dashed: type === 'bulb' })
+        scene.highlightTime = base[i].time
+        out.push({
+          key: `bulbmtf|${symbol}|${type}|${st}|${base[i].time}`,
+          kind: 'bulbmtf',
+          symbol,
+          tf: '1h',
+          time: base[i].time,
+          side: 0,
+          headline: `ALL 4 ${type === 'bulb' ? 'BULBS' : 'REVERSAL ZONES'} ${top ? 'TOP' : 'BOTTOM'} · 4H 3H 2H 1H`,
+          ...both(captionBulbMtf, simpleBulbMtf, {
+            symbol,
+            type,
+            state: st,
+            readings: readings.map((r) => ({ tf: r.tf, price: r.price, rsi: r.rsi })),
+            price: base[i].close,
+            closedAt: base[i].time + baseMs,
+            other: type === 'bulb' ? cur.rzAll : cur.bulbAll,
+          }),
+          scene,
+        })
+      }
+    }
+    prev = cur
   }
   return out
 }

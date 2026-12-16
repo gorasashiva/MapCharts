@@ -2323,6 +2323,7 @@ export class ChartPane {
       renkoBox: this.engine.getRenkoBoxSize(),
       fetchCandles: (symbol: string, interval: Interval, limit: number) => this.provider.fetchCandles(symbol, interval, limit),
       refresh: () => this.renderIndicators(false),
+      replay: this.replayFull !== null,
     }
     const hadCanvas = this.canvasInds.length > 0
     this.canvasInds = []

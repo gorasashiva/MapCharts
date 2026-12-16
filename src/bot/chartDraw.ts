@@ -75,6 +75,7 @@ const FOOTER: Record<Alert['kind'], string> = {
   eagle: 'BUY / SELL = the bar that confirmed the swing, where you can act · dotted line = the swing itself · red box = risk to the stop, green box = reward to TP5',
   footprint: 'Right panel: buy (green) vs sell (red) volume at each price in the signal bar · strip below: bar delta (buy − sell) · blue box = signal bar range',
   block: 'Shaded box = the 1H/4H block: where the 1H and 4H highs (or lows) lined up · dashed lines = the two aligned levels · fainter box = the other side',
+  bulbmtf: 'Bulb and arrow MTF · lines = each timeframe\'s bulb / Reversal Zone price (4H, 3H, 2H, 1H), as on the chart indicator',
 }
 
 export interface DrawMeta {
@@ -96,10 +97,13 @@ export function drawScene(ctx: CanvasRenderingContext2D, W: number, H: number, s
 
   // ---- header -----------------------------------------------------------------------------------------------
   const headerH = 74
-  const sideColor = alert.side > 0 ? PAL.long : alert.side < 0 ? PAL.short : alert.headline.includes('SUPPORT') ? PAL.long : alert.headline.includes('RESISTANCE') ? PAL.short : PAL.info
+  const sideColor = alert.side > 0 ? PAL.long : alert.side < 0 ? PAL.short : alert.headline.includes('SUPPORT') || alert.headline.includes('BOTTOM') ? PAL.long : alert.headline.includes('RESISTANCE') || alert.headline.includes('TOP') ? PAL.short : PAL.info
   let hx = 20
   if (alert.side !== 0) hx += pill(ctx, alert.side > 0 ? 'BUY' : 'SELL', hx, 17, sideColor, '#ffffff', `bold 26px ${SANS}`, 16, 40) + 14
-  else if (alert.kind === 'block') {
+  else if (alert.kind === 'bulbmtf') {
+    const top = alert.headline.includes('TOP')
+    hx += pill(ctx, top ? 'ALL TOPS' : 'ALL BOTTOMS', hx, 17, top ? PAL.short : PAL.long, '#ffffff', `bold 24px ${SANS}`, 14, 40) + 14
+  } else if (alert.kind === 'block') {
     // a block has no direction of its own: tag it as the zone it is
     const support = alert.headline.includes('SUPPORT')
     hx += pill(ctx, support ? 'SUPPORT' : 'RESISTANCE', hx, 17, support ? PAL.long : PAL.short, '#ffffff', `bold 24px ${SANS}`, 14, 40) + 14

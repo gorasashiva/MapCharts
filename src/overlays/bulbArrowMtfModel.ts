@@ -321,3 +321,87 @@ export function mergeLive(htf: MtfBar[], chart: MtfBar[], tfMs: number): MtfBar[
   }
   return out
 }
+
+// ---------------------------------------------------------------------------
+// Top-down alignment at each base (1H) close — used by the Telegram alerts.
+// ---------------------------------------------------------------------------
+
+export interface MtfAlignSlot {
+  name: string
+  tfMs: number
+  /** The timeframe's candles from the feed (a forming last one is ignored: it is rebuilt from the base candles). */
+  bars: MtfBar[]
+}
+
+export interface MtfTfReading {
+  tf: string
+  /** 1 top (red) / 2 bottom (green) / 0 none. */
+  state: number
+  /** The phase extreme: the bulb / zone price. */
+  price: number
+  rsi: number
+}
+
+export interface MtfAlignment {
+  /** Open time of the base candle whose close this reading is taken at. */
+  time: number
+  bulb: MtfTfReading[]
+  rz: MtfTfReading[]
+  /** 1 all tops, 2 all bottoms, 0 mixed — bulbs and reversal zones. */
+  bulbAll: number
+  rzAll: number
+}
+
+/**
+ * What the top-down table shows right after base candle `i` closes: every timeframe's own closed candles plus its
+ * still-forming candle built from the base candles so far (request.security, lookahead off, on the live bar).
+ */
+export function alignmentAt(base: MtfBar[], baseMs: number, slots: MtfAlignSlot[], i: number, opts: Partial<MtfOptions> = {}): MtfAlignment {
+  const o = { ...MTF_DEFAULTS, ...opts }
+  const closeT = base[i].time + baseMs
+  const bulb: MtfTfReading[] = []
+  const rz: MtfTfReading[] = []
+  for (const s of slots) {
+    let bars: MtfBar[]
+    if (s.tfMs <= baseMs) bars = base.slice(0, i + 1)
+    else {
+      const bucket = Math.floor(base[i].time / s.tfMs) * s.tfMs
+      bars = s.bars.filter((b) => b.time + s.tfMs <= closeT && b.time < bucket)
+      let part: MtfBar | null = null
+      for (let k = i; k >= 0 && base[k].time >= bucket; k--) {
+        const b = base[k]
+        if (!part) part = { time: bucket, open: b.open, high: b.high, low: b.low, close: b.close }
+        else {
+          part.open = b.open
+          part.high = Math.max(part.high, b.high)
+          part.low = Math.min(part.low, b.low)
+        }
+      }
+      if (part) bars.push(part)
+    }
+    for (const [len, out] of [
+      [o.bulbRsiLen, bulb],
+      [o.rzRsiLen, rz],
+    ] as [number, MtfTfReading[]][]) {
+      const sw = fSwing(bars, s.tfMs, len, o.obLevel, o.osLevel)
+      const last = sw[sw.length - 1]
+      out.push({ tf: s.name, state: last ? last.st : 0, price: last ? (last.st === 1 ? last.hh : last.ll) : NaN, rsi: last ? last.r : NaN })
+    }
+  }
+  const all = (rs: MtfTfReading[]): number => (rs.length && rs[0].state !== 0 && rs.every((r) => r.state === rs[0].state) ? rs[0].state : 0)
+  return { time: base[i].time, bulb, rz, bulbAll: all(bulb), rzAll: all(rz) }
+}
+
+/**
+ * The timeframe's candles as they were when the chart's last candle closed — never later. Live, the feed's forming
+ * candle is kept and widened with the chart's ticks. In bar replay the feed holds candles past the replay cursor,
+ * so only candles closed by the cursor are kept and the forming one is rebuilt from the chart's own candles.
+ */
+export function htfUpTo(htf: MtfBar[], chart: MtfBar[], chartMs: number, tfMs: number, replay: boolean): MtfBar[] {
+  if (!chart.length) return []
+  const last = chart[chart.length - 1]
+  if (!replay) return mergeLive(htf.filter((b) => b.time <= last.time), chart, tfMs)
+  const closed = htf.filter((b) => b.time + tfMs <= last.time + chartMs)
+  if (!closed.length) return aggregateMtf(chart, tfMs / 60_000)
+  return mergeLive(closed, chart, tfMs)
+}

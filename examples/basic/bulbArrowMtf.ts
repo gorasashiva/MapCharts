@@ -10,7 +10,7 @@ import type { Candle, IndicatorDef, IndicatorParam } from '../../src/index'
 import type { Converters } from '../../src/drawings/types'
 import { INTERVAL_MS, type Interval } from '../../src/core/types'
 import { computeBulbArrow } from '../../src/overlays/bulbArrowModel'
-import { MTF_DEFAULTS, aggregateMtf, computeBulbArrowMtf, mergeLive, type MtfBar, type MtfLevel, type MtfResult, type MtfRow, type MtfSlot } from '../../src/overlays/bulbArrowMtfModel'
+import { MTF_DEFAULTS, aggregateMtf, computeBulbArrowMtf, mergeLive, htfUpTo, type MtfBar, type MtfLevel, type MtfResult, type MtfRow, type MtfSlot } from '../../src/overlays/bulbArrowMtfModel'
 import type { CanvasIndicatorContext } from './shankyCombo'
 import { candleSig, cornerXY, fmtPrice, makeMemo, type Rect } from './canvasPlot'
 import { askNotificationPermissionOnce, fireSignalAlert } from './signalAlert'
@@ -155,12 +155,12 @@ export function computeBulbArrowMtfModel(candles: Candle[], p: Record<string, nu
   const tfs = SLOT_DEFAULTS.map((d, k) => n(`tf${k + 1}`, d))
   const entries = tfs.map((tf) => (tf * 60_000 >= chartMs && ctx.fetchCandles ? htfBars(ctx, tf) : null))
   const key = `${ctx.symbol}|${ctx.interval}`
-  const model = memo(key, `${candleSig(candles, p)}|v${htfVersion}`, () => build(candles, p, chartMs, tfs, entries))
+  const model = memo(key, `${candleSig(candles, p)}|v${htfVersion}|${ctx.replay ? 'r' : 'l'}`, () => build(candles, p, chartMs, tfs, entries, ctx.replay === true))
   runAlerts(candles, model, p, ctx)
   return model
 }
 
-function build(candles: Candle[], p: Record<string, number>, chartMs: number, tfs: number[], entries: (HtfEntry | null)[]): BulbArrowMtfModel {
+function build(candles: Candle[], p: Record<string, number>, chartMs: number, tfs: number[], entries: (HtfEntry | null)[], replay: boolean): BulbArrowMtfModel {
   const n = (k: string, d: number): number => (Number.isFinite(p[k]) ? p[k] : d)
   const b = (k: string, d: boolean): boolean => (p[k] === undefined ? d : p[k] !== 0)
   const loading: string[] = []
@@ -171,7 +171,7 @@ function build(candles: Candle[], p: Record<string, number>, chartMs: number, tf
     if (ok) {
       const e = entries[k]
       if (!e) bars = aggregateMtf(candles, tf) // no feed access here: build from the chart's candles
-      else if (e.bars) bars = mergeLive(e.bars, candles, tfMs)
+      else if (e.bars) bars = htfUpTo(e.bars, candles, chartMs, tfMs, replay)
       else loading.push(secName(tf))
     }
     return { name: secName(tf), tfMs, bars, ok, bulb: b(`bulb${k + 1}`, true), rz: b(`rz${k + 1}`, true), width: SLOT_WIDTH[k] }

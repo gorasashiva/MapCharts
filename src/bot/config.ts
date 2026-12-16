@@ -95,10 +95,19 @@ export function parseConfig(input: unknown): BotConfig {
       c.summary = { time, timeZone: String(zone) }
     } else throw new Error('summary must be null or {"time": "17:55", "timeZone": "America/New_York"}')
   }
+  if (input.bulbMtf !== undefined) {
+    if (input.bulbMtf === null) c.bulbMtf = null
+    else if (isObj(input.bulbMtf)) {
+      const syms = input.bulbMtf.symbols ?? ['XAUTUSD']
+      if (!Array.isArray(syms) || !syms.length) throw new Error('bulbMtf: symbols must be a non-empty list')
+      for (const s of syms) if (!BOT_SYMBOLS.includes(s as BotSymbol)) throw new Error(`bulbMtf: "${String(s)}" is not one of ${BOT_SYMBOLS.join(', ')}`)
+      c.bulbMtf = { symbols: [...new Set(syms as BotSymbol[])] }
+    } else throw new Error('bulbMtf must be null or {"symbols": ["XAUTUSD"]}')
+  }
   return c
 }
 
 /** Number of watchers a config will run (symbols × watcher entries), for the start-up message. */
 export function countWatchers(c: BotConfig): number {
-  return c.symbols.length * (c.eagle.length + c.indibot.length + c.footprint.length + (c.blocks ? 1 : 0))
+  return c.symbols.length * (c.eagle.length + c.indibot.length + c.footprint.length + (c.blocks ? 1 : 0)) + (c.bulbMtf ? c.bulbMtf.symbols.length : 0)
 }

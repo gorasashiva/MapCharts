@@ -25,7 +25,7 @@ export const SYMBOL_INFO: Record<BotSymbol, SymbolInfo> = {
   ETHUSD: { name: 'ETH', long: 'Ether (ETH/USD)', decimals: 2, rowSize: 0.5 },
 }
 
-export type AlertKind = 'indibot' | 'eagle' | 'footprint' | 'block'
+export type AlertKind = 'indibot' | 'eagle' | 'footprint' | 'block' | 'bulbmtf'
 
 /** Colour roles; the renderer maps them to the palette. */
 export type Tone = 'long' | 'short' | 'entry' | 'stop' | 'target' | 'neutral' | 'info'
@@ -136,6 +136,11 @@ export interface BotConfig {
    * before it. The default, 17:55 New York, is just before gold's new trading session opens at 18:00. null = off.
    */
   summary: { time: string; timeZone: string } | null
+  /**
+   * Bulb and arrow MTF: after every 1H close, alert when the bulbs (and, separately, the Reversal Zones) of all four
+   * top-down timeframes (4H / 3H / 2H / 1H) are on the same side. null = off.
+   */
+  bulbMtf: { symbols: BotSymbol[] } | null
 }
 
 export const DEFAULT_CONFIG: BotConfig = {
@@ -152,6 +157,7 @@ export const DEFAULT_CONFIG: BotConfig = {
   blocks: null,
   eagleSkipSpent: false,
   summary: { time: '17:55', timeZone: 'America/New_York' },
+  bulbMtf: null,
 }
 
 /** Seconds per timeframe string the bot accepts. */

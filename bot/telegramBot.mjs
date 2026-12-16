@@ -7,7 +7,8 @@
 //                         the previous signal (held until this one)
 //   • daily summary       once a day just before gold's new session (17:55 New York): signals closed, profitable,
 //                         lost, win %, points captured
-// Also available when a config turns them on: Eagle Scalping pivots, Volume Footprint setups, 1H/4H blocks.
+// Also available when a config turns them on: Eagle Scalping pivots, Volume Footprint setups, 1H/4H blocks, and
+// Bulb and arrow MTF (all four 4H / 3H / 2H / 1H bulbs, or Reversal Zones, on the same side after a 1H close).
 //
 //   node bot/telegramBot.mjs                      run forever (the systemd service)
 //   node bot/telegramBot.mjs --dry-run --once     evaluate once, write PNG + caption files to bot/out/, send nothing
@@ -29,7 +30,8 @@ import { createGunzip } from 'node:zlib'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
-import { blockAlerts, closedOnly, eagleAlerts, FpBuilder, footprintAlerts, indibotAlerts } from '../src/bot/detect.ts'
+import { blockAlerts, bulbMtfAlerts, closedOnly, eagleAlerts, FpBuilder, footprintAlerts, indibotAlerts } from '../src/bot/detect.ts'
+import { aggregateMtf } from '../src/overlays/bulbArrowMtfModel.ts'
 import { drawScene, IMAGE_H, IMAGE_W } from '../src/bot/chartDraw.ts'
 import { countWatchers, parseConfig } from '../src/bot/config.ts'
 import { barClose, captionOnline, fmtTime } from '../src/bot/format.ts'
@@ -217,6 +219,8 @@ for (const symbol of config.symbols) {
   for (const e of config.footprint) watchers.push({ kind: 'footprint', symbol, tf: e.tf, setups: e.setups, id: `footprint|${symbol}|${e.tf}` })
   if (config.blocks) watchers.push({ kind: 'block', symbol, tf: config.blocks.tf, id: `block|${symbol}|${config.blocks.tf}` })
 }
+// Bulb and arrow MTF: evaluated after every 1H close (its own symbol list, gold by default)
+for (const symbol of config.bulbMtf?.symbols ?? []) watchers.push({ kind: 'bulbmtf', symbol, tf: '1h', id: `bulbmtf|${symbol}` })
 
 const lastTrigger = new Map()
 const BAR_LOOKBACK = 720
@@ -276,6 +280,28 @@ async function maybeSummary(now, shared) {
 async function runWatcher(w, now, shared) {
   let alerts = []
   let barTime // newest bar time handled by this run
+  if (w.kind === 'bulbmtf') {
+    // each timeframe from its own candles: the feed's 1H / 2H / 4H, and 3H built from 1H (the feed has no 3H)
+    const get = async (tf) => {
+      const key = `${w.symbol}|${tf}`
+      if (!shared.has(key)) shared.set(key, await fetchCandles(w.symbol, tf, BAR_LOOKBACK, now))
+      return shared.get(key)
+    }
+    const base = closedOnly(await get('1h'), '1h', now)
+    if (base.length < 3) return []
+    const [h2, h4] = [await get('2h'), await get('4h')]
+    const slots = [
+      { name: '4H', tfMs: 4 * 3_600_000, bars: h4 },
+      { name: '3H', tfMs: 3 * 3_600_000, bars: aggregateMtf(base, 180) },
+      { name: '2H', tfMs: 2 * 3_600_000, bars: h2 },
+      { name: '1H', tfMs: 3_600_000, bars: base },
+    ]
+    barTime = base[base.length - 1].time
+    const since = getSince(state, w.id) ?? (LOOKBACK_MS > 0 ? barTime - LOOKBACK_MS : barTime)
+    alerts = bulbMtfAlerts(w.symbol, base, slots, since)
+    setSince(state, w.id, barTime)
+    return alerts
+  }
   if (w.kind === 'footprint') {
     // the setups need about 60 bars of context (swing, trend EMA, 20-bar averages): 100 is comfortable
     const fp = await loadFpBars(w.symbol, w.tf, 100, now)
@@ -346,7 +372,7 @@ async function main() {
   }
   log(`bot starting: ${config.symbols.join(', ')} · ${watchers.length} watchers${DRY ? ' · DRY RUN (nothing is sent)' : ''}${ASOF ? ` · as of ${ASOF}` : ''}`)
   if (!DRY && !hasSent(state, '__online__')) {
-    const kinds = [config.indibot.length && 'SUPER INDIBOT', config.eagle.length && 'Eagle Scalping', config.footprint.length && 'Volume Footprint', config.blocks && '1H/4H blocks'].filter(Boolean)
+    const kinds = [config.indibot.length && 'SUPER INDIBOT', config.eagle.length && 'Eagle Scalping', config.footprint.length && 'Volume Footprint', config.blocks && '1H/4H blocks', config.bulbMtf && 'Bulb MTF 4-TF alignment'].filter(Boolean)
     const r = await sendMessage(creds, captionOnline(config.symbols, countWatchers(config), kinds))
     if (r.ok) {
       markSent(state, '__online__', Date.now())

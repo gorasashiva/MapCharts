@@ -36,6 +36,8 @@ export interface CanvasIndicatorContext {
   fetchCandles?: (symbol: string, interval: Interval, limit: number) => Promise<Candle[]>
   /** Ask the chart to recompute canvas indicators (e.g. after fetched candles arrive). */
   refresh?: () => void
+  /** Bar replay is on: `candles` end at the replay cursor, so data fetched up to now must not be used past it. */
+  replay?: boolean
 }
 
 const D = SHANKY_DEFAULTS

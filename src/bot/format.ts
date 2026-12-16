@@ -279,5 +279,53 @@ export function simpleBlock(i: BlockCaptionInput): string {
   )
 }
 
+// ---------------------------------------------------------------- Bulb and arrow MTF ----------------------------
+
+export interface BulbMtfCaptionInput {
+  symbol: BotSymbol
+  /** 'bulb' or 'rz' (Reversal Zone). */
+  type: 'bulb' | 'rz'
+  /** 1 all tops (red), 2 all bottoms (green). */
+  state: number
+  readings: { tf: string; price: number; rsi: number }[]
+  price: number
+  /** Close time of the 1H candle. */
+  closedAt: number
+  /** The other type's state across the four timeframes (1 / 2 / 0 mixed), for context. */
+  other: number
+}
+
+const typeName = (t: 'bulb' | 'rz'): string => (t === 'bulb' ? 'bulbs' : 'Reversal Zones')
+const sideName = (st: number): string => (st === 1 ? 'TOP (red)' : 'BOTTOM (green)')
+
+export function captionBulbMtf(i: BulbMtfCaptionInput): string {
+  const top = i.state === 1
+  const lines = [
+    `${top ? '🔴' : '🟢'} <b>${esc(SYMBOL_INFO[i.symbol].name)} — all 4 ${typeName(i.type)} ${sideName(i.state)}</b>`,
+    `${i.readings.map((r) => r.tf).join(' · ')} are on the same side after the 1H close (Bulb and arrow MTF).`,
+    '',
+    ...i.readings.map((r) => `${top ? '🔺' : '🔻'} <b>${esc(r.tf)}</b>  <code>${fmtPrice(i.symbol, r.price)}</code>  RSI ${Number.isFinite(r.rsi) ? r.rsi.toFixed(1) : '—'}`),
+    '',
+    `📈 Price <code>${fmtPrice(i.symbol, i.price)}</code>`,
+    `${i.type === 'bulb' ? 'Reversal Zones' : 'Bulbs'}: ${i.other === 0 ? 'mixed' : `all ${sideName(i.other)}`}`,
+    '',
+    `⏱ 1H close ${fmtTime(i.closedAt)}`,
+  ]
+  return clipCaption(lines.join('\n'))
+}
+
+export function simpleBulbMtf(i: BulbMtfCaptionInput): string {
+  const top = i.state === 1
+  return clipCaption(
+    [
+      `${top ? '🔴' : '🟢'} <b>${esc(SYMBOL_INFO[i.symbol].name)} — all 4 ${typeName(i.type)} ${sideName(i.state)}</b>`,
+      '',
+      `4H, 3H, 2H and 1H ${typeName(i.type)} all turned ${top ? 'top (overbought side)' : 'bottom (oversold side)'} at the 1H close.`,
+      ...i.readings.map((r) => `${esc(r.tf)} <code>${fmtPrice(i.symbol, r.price)}</code>`),
+      `Price now <code>${fmtPrice(i.symbol, i.price)}</code> · ${fmtTime(i.closedAt)}`,
+    ].join('\n'),
+  )
+}
+
 /** The detailed and the plain caption for one alert, built from the same inputs. */
 export const both = <T>(detailed: (i: T) => string, simple: (i: T) => string, input: T): { caption: string; simple: string } => ({ caption: detailed(input), simple: simple(input) })
