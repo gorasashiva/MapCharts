@@ -48,6 +48,7 @@ import { hlBlocks, computeHlBlocksModel, drawHlBlocks, type HlBlocksModel } from
 import { aiTrades, computeAiTradesModel, drawAiTrades, type AiTradesModel } from './aiTrades'
 import { bulbArrow, computeBulbArrowModel, drawBulbArrow, type BulbArrowModel } from './bulbArrow'
 import { bulbMtf, computeBulbMtfModel, drawBulbMtf, bulbMtfTrades, type BulbMtfModel } from './bulbMtf'
+import { bulbArrowMtf, computeBulbArrowMtfModel, drawBulbArrowMtf, type BulbArrowMtfModel } from './bulbArrowMtf'
 import { flyingCpr, computeFlyingCprModel, drawFlyingCpr, type FlyingCprModel } from './flyingCpr'
 import { tpoFade, computeTpoFadeModel, drawTpoFade, tpoFadeTrades, type TpoFadeModel } from './tpoFade'
 import { tpoTv, computeTpoTvModel, drawTpoTv, type TpoTvModel } from './tpoTv'
@@ -1579,7 +1580,7 @@ function salaarSignals(candles: Candle[], params: Record<string, number>): Signa
  *  leg a full recompute would find, silently freezing the plotted levels.
  *  See lionPivots/lionFindLeg above: the swing search needs pivots from the
  *  full loaded history, not just the last `warmupBars` candles. */
-export const FULL_HISTORY_INDICATOR_IDS = new Set<string>([lionIndicator.id, shadow1sc.id, zigzagFib.id, sessionReversal.id, rangeBreakout.id, renkoFade.id, sessionsIndicator.id, sessionsV2Indicator.id, marketStructure.id, smcTopDown.id, mtfCisd.id, hlBlocks.id, aiTrades.id, bulbArrow.id, bulbMtf.id, flyingCpr.id, tpoFade.id, fvgMid.id, sdAlpha.id, tpoTv.id, tpoStrategy.id, vpFade.id, gannFan.id, bullseyeOf.id, vwapEmaAngle.id, dcCprBb.id, nyFade.id, eagleScalping.id, eagleScalpingV2.id, superIndibot.id])
+export const FULL_HISTORY_INDICATOR_IDS = new Set<string>([lionIndicator.id, shadow1sc.id, zigzagFib.id, sessionReversal.id, rangeBreakout.id, renkoFade.id, sessionsIndicator.id, sessionsV2Indicator.id, marketStructure.id, smcTopDown.id, mtfCisd.id, hlBlocks.id, aiTrades.id, bulbArrow.id, bulbArrowMtf.id, bulbMtf.id, flyingCpr.id, tpoFade.id, fvgMid.id, sdAlpha.id, tpoTv.id, tpoStrategy.id, vpFade.id, gannFan.id, bullseyeOf.id, vwapEmaAngle.id, dcCprBb.id, nyFade.id, eagleScalping.id, eagleScalpingV2.id, superIndibot.id])
 
 const SIGNAL_SOURCES: Record<string, (candles: Candle[], params: Record<string, number>) => Signal[]> = {
   [chotaPanditV3.id]: chotaSignals,
@@ -1724,10 +1725,14 @@ const CANVAS_SOURCES: Record<string, CanvasSource> = {
     compute: computeBulbArrowModel,
     draw: (g, conv, rect, candles, model, ctx) => drawBulbArrow(g, conv, rect, candles, model as BulbArrowModel, ctx),
   },
+  [bulbArrowMtf.id]: {
+    compute: computeBulbArrowMtfModel,
+    draw: (g, conv, rect, candles, model, ctx) => drawBulbArrowMtf(g, conv, rect, candles, model as BulbArrowMtfModel, ctx),
+  },
   [bulbMtf.id]: {
     compute: computeBulbMtfModel,
     draw: (g, conv, rect, candles, model, ctx) => drawBulbMtf(g, conv, rect, candles, model as BulbMtfModel, ctx),
-    strategy: { name: 'Bulb MTF (4H + 2H + 1H bulb → 1H arrow, exit at next 1H bulb)', trades: bulbMtfTrades },
+    strategy: { name: 'Bulb MTF V3 (4H + 2H + 1H bulb → 1H arrow, exit at next 1H bulb)', trades: bulbMtfTrades },
   },
   [flyingCpr.id]: {
     compute: computeFlyingCprModel,
@@ -1830,6 +1835,7 @@ export const CUSTOM_INDICATORS: IndicatorDef[] = [
   hlBlocks,
   aiTrades,
   bulbArrow,
+  bulbArrowMtf,
   bulbMtf,
   flyingCpr,
   tpoFade,

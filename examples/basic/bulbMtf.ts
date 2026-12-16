@@ -1,4 +1,4 @@
-// "Bulb MTF Alert" — Indicators-menu entry for the Bulb & Arrow top-down setup:
+// "Bulb MTF Alert V3" — Indicators-menu entry for the Bulb & Arrow top-down setup:
 //   1. aligned bulb: bulb + triangle on the same candle on 1H, 2H and 4H at a 1H close  → alert
 //   2. a same-side 1H RSI-SMA arrow within 3 candles                                    → alert, entry
 //   3. exit at the next 1H bulb                                                         → alert
@@ -34,8 +34,8 @@ const HTF_LIST: [number, string][] = [
 
 export const bulbMtf: IndicatorDef = {
   id: 'bulb_mtf_alert',
-  label: 'Bulb MTF Alert (4H + 2H + 1H bulb → 1H arrow)',
-  shortLabel: 'Bulb MTF',
+  label: 'Bulb MTF Alert V3 (4H + 2H + 1H bulb → 1H arrow)',
+  shortLabel: 'Bulb MTF V3',
   placement: 'overlay',
   params: [
     opts('htf1', 'Higher timeframe 1', D.htf1Min, G_SET, HTF_LIST),
@@ -129,7 +129,7 @@ function runAlerts(m: BulbMtfModel, p: Record<string, number>, ctx: CanvasIndica
   if (seen === undefined || seen >= lastClose) return
   const fresh = (t: number | null): boolean => t !== null && t > seen && t <= lastClose
   const sound = p.alertSound !== 0
-  const title = `Bulb MTF · ${ctx.symbol}`
+  const title = `Bulb MTF V3 · ${ctx.symbol}`
   askNotificationPermissionOnce()
   if (want.setup) {
     for (const s of m.result.setups) {
@@ -355,9 +355,9 @@ function drawTrade(
 }
 
 function drawTable(g: CanvasRenderingContext2D, m: BulbMtfModel, xr: number, y: number): number {
-  if (m.tooHigh) return box(g, [{ text: 'Bulb MTF: use a 1H or lower chart', color: C.amber }], xr, y)
+  if (m.tooHigh) return box(g, [{ text: 'Bulb MTF V3: use a 1H or lower chart', color: C.amber }], xr, y)
   const r = m.result
-  const rows: { text: string; color: string }[] = [{ text: 'Bulb MTF   bulb · triangle · RSI7 · on candle', color: C.muted }]
+  const rows: { text: string; color: string }[] = [{ text: 'Bulb MTF V3   bulb · triangle · RSI7 · on candle', color: C.muted }]
   for (const s of r.state) {
     const on = s.onCandle === 1 ? '● top' : s.onCandle === -1 ? '● bottom' : '—'
     rows.push({ text: `${s.label.padEnd(3)}  ${sideTxt(s.bulb)} · ${sideTxt(s.tri)} · ${Number.isFinite(s.rsi) ? s.rsi.toFixed(1) : '—'} · ${on}`, color: s.onCandle ? sideCol(s.onCandle) : C.text })

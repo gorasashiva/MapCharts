@@ -5,6 +5,7 @@
 // (see CanvasSource in custom-indicators.ts) on the chart-synced overlay.
 
 import type { Candle, IndicatorDef, IndicatorParam } from '../../src/index'
+import type { Interval } from '../../src/core/types'
 import type { Converters } from '../../src/drawings/types'
 import {
   SHANKY_ATR_SMOOTHING,
@@ -31,6 +32,10 @@ export interface CanvasIndicatorContext {
   renkoBox?: number
   /** Draw-time only: x (CSS px) of the center of drawn-series bar `index` (a brick index on Renko). */
   barX?: (index: number) => number
+  /** Candles of another timeframe from the chart's data feed (for indicators analysed on their own timeframes). */
+  fetchCandles?: (symbol: string, interval: Interval, limit: number) => Promise<Candle[]>
+  /** Ask the chart to recompute canvas indicators (e.g. after fetched candles arrive). */
+  refresh?: () => void
 }
 
 const D = SHANKY_DEFAULTS

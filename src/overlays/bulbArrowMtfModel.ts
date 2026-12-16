@@ -1,0 +1,323 @@
+// "Bulb and arrow MTF" — port of `bulb udpated.pine` (Pine v6). Pure math, no drawing
+// (view: examples/basic/bulbArrowMtf.ts).
+//
+// Each top-down timeframe (4H / 3H / 2H / 1H by default) is analysed on ITS OWN candles (the view fetches
+// them from the data feed, like request.security), then drawn on any chart timeframe equal or lower:
+//   f_swing   RSI ≥ overbought starts a "top" phase; the phase high (and its HTF bar mid-time) trails until
+//             the next oversold. RSI ≤ oversold starts a "bottom" phase; its low trails. Run twice per
+//             timeframe: bulb (RSI 7) and Reversal Zone (RSI 15).
+//   request.security, lookahead off (default): a chart bar sees the last HTF bar that has CLOSED by the
+//             chart bar's close; the live chart bar sees the still-forming HTF bar (trails it).
+//   "Confirmed HTF bars only": a chart bar sees the last HTF bar closed before it opened (security [1] +
+//             lookahead on), so nothing repaints.
+//   f_track / f_side, per chart bar: a level is created when a phase starts, trails the phase extreme while
+//             it lasts, and is "broken" once a chart candle closes (or wicks) through it; up to `maxLevels`
+//             per side, per timeframe, per type. Reversal Zone levels get a leg to the previous opposite one.
+
+export interface MtfBar {
+  time: number
+  open: number
+  high: number
+  low: number
+  close: number
+}
+
+export interface MtfSlot {
+  /** Label like '4H'. */
+  name: string
+  /** Timeframe length (ms). */
+  tfMs: number
+  /** The timeframe's own candles, oldest first; the last one may still be forming. */
+  bars: MtfBar[]
+  /** Timeframe ≥ chart timeframe (else the slot is skipped, shown as n/a). */
+  ok: boolean
+  bulb: boolean
+  rz: boolean
+  /** Line width (Pine: 3, 2, 2, 1). */
+  width: number
+}
+
+export interface MtfOptions {
+  bulbRsiLen: number
+  rzRsiLen: number
+  obLevel: number
+  osLevel: number
+  confirmedOnly: boolean
+  maxLevels: number
+  /** true = broken by a close beyond the level, false = by a wick. */
+  brkClose: boolean
+}
+
+export const MTF_DEFAULTS: MtfOptions = {
+  bulbRsiLen: 7,
+  rzRsiLen: 15,
+  obLevel: 65,
+  osLevel: 35,
+  confirmedOnly: false,
+  maxLevels: 5,
+  brkClose: true,
+}
+
+export interface MtfLevel {
+  slot: number
+  tf: string
+  isRZ: boolean
+  isHigh: boolean
+  price: number
+  /** Time of the mark (HTF bar mid-time, clamped to the chart bars). */
+  t: number
+  /** Chart bar time at which a candle broke it; null while open. */
+  brokenAt: number | null
+  /** Reversal Zone leg to the previous opposite level (price / time), when there was one. */
+  legP: number | null
+  legT: number | null
+  width: number
+}
+
+export interface MtfRow {
+  name: string
+  ok: boolean
+  bulb: boolean
+  rz: boolean
+  /** Phase state at the last chart bar: 1 top (red), 2 bottom (green), 0 none. */
+  bulbState: number
+  rzState: number
+  /** Bulb RSI on the timeframe. */
+  rsi: number
+}
+
+export interface MtfResult {
+  levels: MtfLevel[]
+  rows: MtfRow[]
+}
+
+/** One HTF bar's f_swing output. */
+export interface MtfSwing {
+  st: number
+  hh: number
+  hhT: number
+  ll: number
+  llT: number
+  r: number
+}
+
+/** Pine ta.rsi (RMA seeded with the SMA of the first `len` changes). */
+function rsiSeries(close: number[], len: number): Float64Array {
+  const n = close.length
+  const out = new Float64Array(n).fill(NaN)
+  let up = 0
+  let dn = 0
+  for (let i = 1; i < n; i++) {
+    const ch = close[i] - close[i - 1]
+    const g = Math.max(ch, 0)
+    const l = Math.max(-ch, 0)
+    if (i <= len) {
+      up += g
+      dn += l
+      if (i < len) continue
+      up /= len
+      dn /= len
+    } else {
+      up = (up * (len - 1) + g) / len
+      dn = (dn * (len - 1) + l) / len
+    }
+    out[i] = dn === 0 ? 100 : up === 0 ? 0 : 100 - 100 / (1 + up / dn)
+  }
+  return out
+}
+
+/** Pine f_swing over a timeframe's own bars: the values each HTF bar ends with. */
+export function fSwing(bars: MtfBar[], tfMs: number, len: number, ob: number, os: number): MtfSwing[] {
+  const r = rsiSeries(
+    bars.map((b) => b.close),
+    len,
+  )
+  const out: MtfSwing[] = []
+  let st = 0
+  let hh = NaN
+  let ll = NaN
+  let hhT = NaN
+  let llT = NaN
+  for (let i = 0; i < bars.length; i++) {
+    const b = bars[i]
+    const isOB = r[i] >= ob
+    const isOS = r[i] <= os
+    const tmid = b.time + Math.trunc(tfMs / 2) // time + (time_close - time) / 2
+    if (isOB) {
+      if (st !== 1) {
+        hh = b.high
+        hhT = tmid
+      }
+      st = 1
+    }
+    if (isOS) {
+      if (st !== 2) {
+        ll = b.low
+        llT = tmid
+      }
+      st = 2
+    }
+    if (st === 1 && b.high >= hh) {
+      hh = b.high
+      hhT = tmid
+    }
+    if (st === 2 && b.low <= ll) {
+      ll = b.low
+      llT = tmid
+    }
+    out.push({ st, hh, hhT, ll, llT, r: r[i] })
+  }
+  return out
+}
+
+/** For each chart bar, the index of the HTF bar it sees (−1 = none yet). The last chart bar is live. */
+export function securityIndex(chart: MtfBar[], chartMs: number, htf: MtfBar[], tfMs: number, confirmedOnly: boolean): Int32Array {
+  const n = chart.length
+  const out = new Int32Array(n).fill(-1)
+  let k = -1 // last HTF bar closed by the reference time
+  for (let i = 0; i < n; i++) {
+    const ref = confirmedOnly ? chart[i].time : chart[i].time + chartMs
+    while (k + 1 < htf.length && htf[k + 1].time + tfMs <= ref) k++
+    out[i] = k
+    if (!confirmedOnly && i === n - 1) {
+      // the realtime bar follows the forming HTF bar that contains it
+      let f = k
+      while (f + 1 < htf.length && htf[f + 1].time <= chart[i].time) f++
+      out[i] = f
+    }
+  }
+  return out
+}
+
+interface Track {
+  highs: MtfLevel[]
+  lows: MtfLevel[]
+  prev: number
+}
+
+export function computeBulbArrowMtf(chart: MtfBar[], chartMs: number, slots: MtfSlot[], opts: Partial<MtfOptions> = {}): MtfResult {
+  const o = { ...MTF_DEFAULTS, ...opts }
+  const n = chart.length
+  const levels: MtfLevel[] = []
+  const rows: MtfRow[] = []
+  if (n === 0) return { levels, rows }
+  const t0 = chart[0].time
+
+  slots.forEach((slot, si) => {
+    const bulbSw = fSwing(slot.bars, slot.tfMs, o.bulbRsiLen, o.obLevel, o.osLevel)
+    const rzSw = fSwing(slot.bars, slot.tfMs, o.rzRsiLen, o.obLevel, o.osLevel)
+    const idx = securityIndex(chart, chartMs, slot.bars, slot.tfMs, o.confirmedOnly)
+    const tracks: Track[] = [
+      { highs: [], lows: [], prev: 0 }, // bulb
+      { highs: [], lows: [], prev: 0 }, // reversal zone
+    ]
+    const on = [slot.ok && slot.bulb, slot.ok && slot.rz]
+    const series = [bulbSw, rzSw]
+
+    for (let i = 0; i < n; i++) {
+      const bar = chart[i]
+      const k = idx[i]
+      for (let type = 0; type < 2; type++) {
+        const tr = tracks[type]
+        const sw = k >= 0 ? series[type][k] : null
+        const s = sw ? sw.st : 0 // nz(st)
+        if (on[type]) {
+          side(tr.highs, tr.lows, true, type === 1, s, tr.prev, sw ? sw.hh : NaN, sw ? sw.hhT : NaN, slot, si, bar, t0, o)
+          side(tr.lows, tr.highs, false, type === 1, s, tr.prev, sw ? sw.ll : NaN, sw ? sw.llT : NaN, slot, si, bar, t0, o)
+        }
+        tr.prev = s
+      }
+    }
+    for (const tr of tracks) levels.push(...tr.highs, ...tr.lows)
+    const k = idx[n - 1]
+    rows.push({
+      name: slot.name,
+      ok: slot.ok,
+      bulb: slot.bulb,
+      rz: slot.rz,
+      bulbState: k >= 0 ? bulbSw[k].st : 0,
+      rzState: k >= 0 ? rzSw[k].st : 0,
+      rsi: k >= 0 ? bulbSw[k].r : NaN,
+    })
+  })
+  return { levels, rows }
+}
+
+/** Pine f_side for one chart bar. */
+function side(
+  arr: MtfLevel[],
+  opp: MtfLevel[],
+  isHigh: boolean,
+  isRZ: boolean,
+  s: number,
+  prev: number,
+  px: number,
+  tRaw: number,
+  slot: MtfSlot,
+  si: number,
+  bar: MtfBar,
+  t0: number,
+  o: MtfOptions,
+): void {
+  const want = isHigh ? 1 : 2
+  // 1) a new level when the phase starts, otherwise trail the extreme
+  if (s === want && Number.isFinite(px)) {
+    const tt = Math.max(Math.min(tRaw, bar.time), t0) // f_clampT
+    if (prev !== want || arr.length === 0) {
+      const last = opp.length ? opp[opp.length - 1] : null
+      arr.push({ slot: si, tf: slot.name, isRZ, isHigh, price: px, t: tt, brokenAt: null, legP: isRZ && last ? last.price : null, legT: isRZ && last ? last.t : null, width: slot.width })
+      if (arr.length > o.maxLevels) arr.shift()
+    } else {
+      const a = arr[arr.length - 1]
+      a.price = px
+      a.t = tt
+    }
+  }
+  // 2) finished levels break once a candle closes (or wicks) through them
+  const n = arr.length
+  for (let i = 0; i < n; i++) {
+    if (s === want && i === n - 1) continue
+    const lv = arr[i]
+    if (lv.brokenAt !== null) continue
+    const brk = isHigh ? (o.brkClose ? bar.close > lv.price : bar.high > lv.price) : o.brkClose ? bar.close < lv.price : bar.low < lv.price
+    if (brk) lv.brokenAt = bar.time
+  }
+}
+
+/** Build `min`-minute candles (UTC-aligned) from finer ones — for timeframes the feed has no native candle for. */
+export function aggregateMtf(bars: MtfBar[], min: number): MtfBar[] {
+  const ms = min * 60_000
+  const out: MtfBar[] = []
+  for (const b of bars) {
+    const t = Math.floor(b.time / ms) * ms
+    const last = out[out.length - 1]
+    if (last && last.time === t) {
+      last.high = Math.max(last.high, b.high)
+      last.low = Math.min(last.low, b.low)
+      last.close = b.close
+    } else out.push({ time: t, open: b.open, high: b.high, low: b.low, close: b.close })
+  }
+  return out
+}
+
+/**
+ * Bring fetched HTF candles up to date with the chart's live candles: the forming HTF bar (and any newer
+ * ones) are widened / extended with the chart candles that fall inside them. The input is not modified.
+ */
+export function mergeLive(htf: MtfBar[], chart: MtfBar[], tfMs: number): MtfBar[] {
+  if (!htf.length || !chart.length) return htf
+  const out = htf.slice()
+  out[out.length - 1] = { ...out[out.length - 1] }
+  const lastT = out[out.length - 1].time
+  for (const c of chart) {
+    const t = Math.floor(c.time / tfMs) * tfMs
+    if (t < lastT) continue
+    const last = out[out.length - 1]
+    if (t === last.time) {
+      last.high = Math.max(last.high, c.high)
+      last.low = Math.min(last.low, c.low)
+      last.close = c.close
+    } else out.push({ time: t, open: c.open, high: c.high, low: c.low, close: c.close })
+  }
+  return out
+}

@@ -2316,7 +2316,14 @@ export class ChartPane {
     this.renderLegend()
 
     // Canvas indicators follow every tick, like line plots.
-    const cctx = { symbol: this.state.symbol, chartType: this.state.chartType, interval: this.state.interval, renkoBox: this.engine.getRenkoBoxSize() }
+    const cctx = {
+      symbol: this.state.symbol,
+      chartType: this.state.chartType,
+      interval: this.state.interval,
+      renkoBox: this.engine.getRenkoBoxSize(),
+      fetchCandles: (symbol: string, interval: Interval, limit: number) => this.provider.fetchCandles(symbol, interval, limit),
+      refresh: () => this.renderIndicators(false),
+    }
     const hadCanvas = this.canvasInds.length > 0
     this.canvasInds = []
     let renkoBox: number | null = null
