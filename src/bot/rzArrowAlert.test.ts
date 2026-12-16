@@ -156,13 +156,49 @@ describe('rzArrowAlerts', () => {
   })
 })
 
+describe('rzArrow pairing: 1H / 2H RZ → 30m arrow + 30m exit, 3H / 4H RZ → 1H arrow + 1H exit', () => {
+  const m30 = series(2400)
+  const f = frames(m30)
+  const h2: RzTf = { name: '2H', tfMs: 2 * H, bars: aggregateMtf(m30, 120).filter((b) => b.time + 2 * H <= m30[m30.length - 1].time + M30) }
+  const low = rzArrowAlerts('XAUTUSD', [h2, f.h1], [f.m], [f.m], f.m, m30[0].time)
+  const high = rzArrowAlerts('XAUTUSD', [f.h4, f.h3], [f.h1], [f.h1], f.m, m30[0].time)
+
+  it('each pairing posts on its own arrow timeframe and names its own exit bulbs', () => {
+    expect(low.length).toBeGreaterThan(0)
+    expect(high.length).toBeGreaterThan(0)
+    for (const a of low) expect(a.tf).toBe('30m')
+    for (const a of high) expect(a.tf).toBe('1H')
+    for (const a of low.filter((x) => !x.requires)) {
+      expect(a.simple).toMatch(/RZ (2H|1H)/)
+      expect(a.simple).toMatch(/first (red|green) bulb on 30m\n/)
+    }
+    for (const a of high.filter((x) => !x.requires)) {
+      expect(a.simple).toMatch(/RZ (4H|3H)/)
+      expect(a.simple).toMatch(/first (red|green) bulb on 1H\n/)
+    }
+    // exits come from the setup's own bulb timeframe
+    for (const a of low.filter((x) => x.requires && x.simple.includes('bulb on'))) expect(a.simple).toContain('bulb on 30m')
+    for (const a of high.filter((x) => x.requires && x.simple.includes('bulb on'))) expect(a.simple).toContain('bulb on 1H')
+    // no key is shared between the two pairings
+    const keys = new Set(low.map((a) => a.key))
+    for (const a of high) expect(keys.has(a.key)).toBe(false)
+  })
+})
+
 describe('rzArrow config', () => {
-  it('defaults to gold: RZ on 4H and 3H, arrows and exits on 30m and 1H', () => {
+  it('defaults to gold: 1H / 2H RZ with 30m arrows and exits, 3H / 4H RZ with 1H arrows and exits', () => {
     const c = parseConfig({ rzArrow: {} })
-    expect(c.rzArrow).toEqual({ symbols: ['XAUTUSD'], htfs: ['4h', '3h'], tfs: ['30m', '1h'], exitTfs: ['30m', '1h'] })
-    expect(parseConfig({ rzArrow: { tfs: ['1h', '30m'] } }).rzArrow?.tfs).toEqual(['30m', '1h'])
+    expect(c.rzArrow).toEqual({
+      symbols: ['XAUTUSD'],
+      setups: [
+        { htfs: ['2h', '1h'], tf: '30m', exitTf: '30m' },
+        { htfs: ['4h', '3h'], tf: '1h', exitTf: '1h' },
+      ],
+    })
+    expect(parseConfig({ rzArrow: { setups: [{ htfs: ['3h', '4h'], tf: '1h' }] } }).rzArrow?.setups).toEqual([{ htfs: ['4h', '3h'], tf: '1h', exitTf: '1h' }])
     expect(countWatchers({ ...c, symbols: [], bulbMtf: null })).toBe(1)
-    expect(() => parseConfig({ rzArrow: { tfs: ['3h'] } })).toThrow(/3h/)
+    expect(() => parseConfig({ rzArrow: { setups: [{ htfs: ['4h'], tf: '3h' }] } })).toThrow(/3h/)
+    expect(() => parseConfig({ rzArrow: { setups: [{ htfs: ['4h'], tf: '1h' }, { htfs: ['3h'], tf: '1h' }] } })).toThrow(/own arrow timeframe/)
     expect(() => parseConfig({ indibot: [{ tf: '3h' }] })).toThrow(/3h/)
     expect(parseConfig({}).rzArrow).toBeNull()
   })

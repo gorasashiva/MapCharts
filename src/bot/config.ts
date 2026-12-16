@@ -110,15 +110,24 @@ export function parseConfig(input: unknown): BotConfig {
       const syms = input.rzArrow.symbols ?? ['XAUTUSD']
       if (!Array.isArray(syms) || !syms.length) throw new Error('rzArrow: symbols must be a non-empty list')
       for (const s of syms) if (!BOT_SYMBOLS.includes(s as BotSymbol)) throw new Error(`rzArrow: "${String(s)}" is not one of ${BOT_SYMBOLS.join(', ')}`)
-      const list = (key: string, def: string[], allowed: string[]): string[] => {
-        const v = (input.rzArrow as Record<string, unknown>)[key] ?? def
-        if (!Array.isArray(v) || !v.length) throw new Error(`rzArrow: ${key} must be a non-empty list`)
-        for (const t of v) if (!allowed.includes(t as string)) throw new Error(`rzArrow: ${key} "${String(t)}" is not one of ${allowed.join(', ')}`)
-        return [...new Set(v as string[])].sort((a, b) => RZ_SEC[a] - RZ_SEC[b])
-      }
-      const tfs = list('tfs', ['30m', '1h'], RZ_TFS)
-      c.rzArrow = { symbols: [...new Set(syms as BotSymbol[])], htfs: list('htfs', ['3h', '4h'], RZ_HTFS).reverse(), tfs, exitTfs: list('exitTfs', tfs, RZ_TFS) }
-    } else throw new Error('rzArrow must be null or {"symbols": ["XAUTUSD"], "htfs": ["4h", "3h"], "tfs": ["30m", "1h"]}')
+      const sortTfs = (v: string[]): string[] => [...new Set(v)].sort((x, y) => RZ_SEC[x] - RZ_SEC[y])
+      const raw = input.rzArrow.setups ?? RZ_DEFAULT_SETUPS
+      if (!Array.isArray(raw) || !raw.length) throw new Error('rzArrow: setups must be a non-empty list')
+      const setups = raw.map((u, i) => {
+        if (!isObj(u)) throw new Error(`rzArrow: setups[${i}] must be {"htfs": [...], "tf": "30m"}`)
+        const htfs = u.htfs
+        if (!Array.isArray(htfs) || !htfs.length) throw new Error(`rzArrow: setups[${i}].htfs must be a non-empty list`)
+        for (const t of htfs) if (!RZ_HTFS.includes(t as string)) throw new Error(`rzArrow: setups[${i}] RZ timeframe "${String(t)}" is not one of ${RZ_HTFS.join(', ')}`)
+        const tf = u.tf
+        if (!RZ_TFS.includes(tf as string)) throw new Error(`rzArrow: setups[${i}] arrow timeframe "${String(tf)}" is not one of ${RZ_TFS.join(', ')}`)
+        const exitTf = u.exitTf ?? tf
+        if (!RZ_TFS.includes(exitTf as string)) throw new Error(`rzArrow: setups[${i}] exit timeframe "${String(exitTf)}" is not one of ${RZ_TFS.join(', ')}`)
+        return { htfs: sortTfs(htfs as string[]).reverse(), tf: tf as string, exitTf: exitTf as string }
+      })
+      if (new Set(setups.map((u) => u.tf)).size !== setups.length) throw new Error('rzArrow: each setup needs its own arrow timeframe')
+      setups.sort((x, y) => RZ_SEC[x.tf] - RZ_SEC[y.tf])
+      c.rzArrow = { symbols: [...new Set(syms as BotSymbol[])], setups }
+    } else throw new Error('rzArrow must be null or {"symbols": ["XAUTUSD"], "setups": [{"htfs": ["2h", "1h"], "tf": "30m"}, {"htfs": ["4h", "3h"], "tf": "1h"}]}')
   }
   return c
 }
@@ -127,6 +136,11 @@ export function parseConfig(input: unknown): BotConfig {
 const RZ_TFS = ['15m', '30m', '1h', '2h', '4h']
 /** RZ timeframes: 3H is built from 1H candles (the feed has none). */
 const RZ_HTFS = ['1h', '2h', '3h', '4h']
+/** Default pairing: 1H / 2H RZ with 30m arrows and 30m exit bulbs; 3H / 4H RZ with 1H arrows and 1H exit bulbs. */
+const RZ_DEFAULT_SETUPS = [
+  { htfs: ['2h', '1h'], tf: '30m', exitTf: '30m' },
+  { htfs: ['4h', '3h'], tf: '1h', exitTf: '1h' },
+]
 const RZ_SEC: Record<string, number> = { ...TF_SECONDS, '3h': 10800 }
 
 /** Number of watchers a config will run (symbols × watcher entries), for the start-up message. */

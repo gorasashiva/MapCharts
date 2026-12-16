@@ -241,7 +241,7 @@ for (const symbol of config.symbols) {
 // Bulb and arrow MTF: evaluated after every 1H close (its own symbol list, gold by default)
 for (const symbol of config.bulbMtf?.symbols ?? []) watchers.push({ kind: 'bulbmtf', symbol, tf: '1h', id: `bulbmtf|${symbol}` })
 // Bulb and arrow MTF RZ + arrow trades: evaluated after every close of the smallest of its timeframes
-for (const symbol of config.rzArrow?.symbols ?? []) watchers.push({ kind: 'rzarrow', symbol, tf: config.rzArrow.tfs[0], id: `rzarrow|${symbol}` })
+for (const symbol of config.rzArrow?.symbols ?? []) watchers.push({ kind: 'rzarrow', symbol, tf: config.rzArrow.setups[0].tf, id: `rzarrow|${symbol}` })
 
 const lastTrigger = new Map()
 const BAR_LOOKBACK = 720
@@ -313,15 +313,14 @@ async function runWatcher(w, now, shared) {
       const end = bars.length ? bars[bars.length - 1].time + 3_600_000 : 0
       return { name: '3H', tfMs: 3 * 3_600_000, bars: aggregateMtf(bars, 180).filter((b) => b.time + 3 * 3_600_000 <= end) }
     }
-    const cfg = config.rzArrow
+    const setups = config.rzArrow.setups
     const all = new Map()
-    for (const tf of new Set([...cfg.htfs, ...cfg.tfs, ...cfg.exitTfs])) all.set(tf, await closed(tf))
-    const fine = all.get(cfg.tfs[0])
+    for (const tf of new Set(setups.flatMap((u) => [...u.htfs, u.tf, u.exitTf]))) all.set(tf, await closed(tf))
+    const fine = all.get(setups[0].tf) // the smallest arrow timeframe: zones are read at each of its closes
     if (fine.bars.length < 50) return []
     barTime = fine.bars[fine.bars.length - 1].time
     const since = getSince(state, w.id) ?? (LOOKBACK_MS > 0 ? barTime - LOOKBACK_MS : barTime)
-    const pick = (list) => list.map((tf) => all.get(tf))
-    alerts = rzArrowAlerts(w.symbol, pick(cfg.htfs), pick(cfg.tfs), pick(cfg.exitTfs), fine, since + fine.tfMs)
+    alerts = setups.flatMap((u) => rzArrowAlerts(w.symbol, u.htfs.map((t) => all.get(t)), [all.get(u.tf)], [all.get(u.exitTf)], fine, since + fine.tfMs))
     setSince(state, w.id, barTime)
     return alerts
   }
@@ -421,7 +420,7 @@ async function main() {
   }
   log(`bot starting: ${config.symbols.join(', ')} · ${watchers.length} watchers${DRY ? ' · DRY RUN (nothing is sent)' : ''}${ASOF ? ` · as of ${ASOF}` : ''}`)
   if (!DRY && !hasSent(state, '__online__')) {
-    const kinds = [config.indibot.length && 'SUPER INDIBOT', config.eagle.length && 'Eagle Scalping', config.footprint.length && 'Volume Footprint', config.blocks && '1H/4H blocks', config.bulbMtf && 'Bulb MTF 4-TF alignment', config.rzArrow && `Bulb and arrow RZ ${config.rzArrow.htfs.join('/')} + ${config.rzArrow.tfs.join('/')} arrow trades`].filter(Boolean)
+    const kinds = [config.indibot.length && 'SUPER INDIBOT', config.eagle.length && 'Eagle Scalping', config.footprint.length && 'Volume Footprint', config.blocks && '1H/4H blocks', config.bulbMtf && 'Bulb MTF 4-TF alignment', config.rzArrow && `Bulb and arrow RZ trades (${config.rzArrow.setups.map((u) => `${u.htfs.join('/')} RZ → ${u.tf} arrow`).join(', ')})`].filter(Boolean)
     const r = await sendMessage(creds, captionOnline(config.symbols, countWatchers(config), kinds))
     if (r.ok) {
       markSent(state, '__online__', Date.now())
