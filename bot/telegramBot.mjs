@@ -31,6 +31,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
 import { blockAlerts, bulbMtfAlerts, closedOnly, rzArrowAlerts, rzArrowLiveStops, eagleAlerts, FpBuilder, footprintAlerts, indibotAlerts } from '../src/bot/detect.ts'
+import { rzConfirmAlerts, rzConfirmLiveStops } from '../src/bot/rzConfirmAlerts.ts'
+import { rzConfirmTrades } from '../src/overlays/rzConfirmModel.ts'
 import { aggregateMtf } from '../src/overlays/bulbArrowMtfModel.ts'
 import { drawScene, IMAGE_H, IMAGE_W } from '../src/bot/chartDraw.ts'
 import { countWatchers, parseConfig } from '../src/bot/config.ts'
@@ -242,10 +244,16 @@ for (const symbol of config.symbols) {
 for (const symbol of config.bulbMtf?.symbols ?? []) watchers.push({ kind: 'bulbmtf', symbol, tf: '1h', id: `bulbmtf|${symbol}` })
 // Bulb and arrow MTF RZ + arrow trades: evaluated after every close of the smallest of its timeframes
 for (const symbol of config.rzArrow?.symbols ?? []) watchers.push({ kind: 'rzarrow', symbol, tf: config.rzArrow.setups[0].tf, id: `rzarrow|${symbol}` })
+// Lower-timeframe RZ + arrow + candle-close confirmation with a CPR filter: evaluated after every close of its timeframe
+for (const s of config.rzConfirm?.setups ?? []) watchers.push({ kind: 'rzconfirm', symbol: s.symbol, tf: s.tf, cpr: s.cpr, id: `rzconfirm|${s.symbol}|${s.tf}` })
 
 const lastTrigger = new Map()
 /** RZ + arrow trades still open after each watcher's last run: their stops are checked on the live price. */
 const rzOpen = new Map()
+/** Lower-timeframe confirmation trades still open after each watcher's last run (their stops are checked live). */
+const rzcOpen = new Map()
+/** 5m / label-timeframe candles the confirmation model needs: about 5 days of 5m bars, enough for the zones to settle. */
+const CONF_BARS = 1500
 const BAR_LOOKBACK = 720
 
 /** Whether a signal on `symbol` that closed at a given time was posted (gold: Monday to Friday only). */
@@ -303,6 +311,20 @@ async function maybeSummary(now, shared) {
 async function runWatcher(w, now, shared) {
   let alerts = []
   let barTime // newest bar time handled by this run
+  if (w.kind === 'rzconfirm') {
+    // 5m candles for the stop, the label timeframe for the RZ + arrow + close, 1H for the CPR levels
+    const fineBars = closedOnly(await fetchCandles(w.symbol, '5m', CONF_BARS, now), '5m', now)
+    const labelBars = closedOnly(await fetchCandles(w.symbol, w.tf, CONF_BARS, now), w.tf, now)
+    const h1 = closedOnly(await fetchCandles(w.symbol, '1h', 720, now), '1h', now)
+    if (labelBars.length < 50 || fineBars.length < 50) return []
+    barTime = labelBars[labelBars.length - 1].time
+    const trades = rzConfirmTrades({ name: w.tf, tfMs: TF_SECONDS[w.tf] * 1000, bars: labelBars }, { name: '5m', tfMs: 300_000, bars: fineBars }, h1, w.cpr)
+    const since = getSince(state, w.id) ?? (LOOKBACK_MS > 0 ? barTime - LOOKBACK_MS : barTime)
+    rzcOpen.set(w.id, { symbol: w.symbol, tf: w.tf, open: trades.filter((t) => t.exitT === null) })
+    alerts = rzConfirmAlerts(w.symbol, w.tf, trades, since)
+    setSince(state, w.id, barTime)
+    return alerts
+  }
   if (w.kind === 'rzarrow') {
     // each timeframe from the feed's own closed candles; 3H is built from closed 1H candles (the feed has no 3H)
     const label = (tf) => (tf.endsWith('h') ? tf.toUpperCase() : tf)
@@ -323,7 +345,7 @@ async function runWatcher(w, now, shared) {
     barTime = fine.bars[fine.bars.length - 1].time
     const since = getSince(state, w.id) ?? (LOOKBACK_MS > 0 ? barTime - LOOKBACK_MS : barTime)
     const open = []
-    alerts = setups.flatMap((u) => rzArrowAlerts(w.symbol, u.htfs.map((t) => all.get(t)), [all.get(u.tf)], [all.get(u.exitTf)], fine, since + fine.tfMs, open))
+    alerts = setups.flatMap((u) => rzArrowAlerts(w.symbol, u.htfs.map((t) => all.get(t)), [all.get(u.tf)], [all.get(u.exitTf)], fine, since + fine.tfMs, open, u.rearm))
     rzOpen.set(w.id, { symbol: w.symbol, tf: setups[0].tf, open })
     setSince(state, w.id, barTime)
     return alerts
@@ -401,6 +423,17 @@ async function cycle(now) {
     try {
       const live = await fetchCandles(o.symbol, o.tf, 3, now)
       pending.push(...rzArrowLiveStops(waiting, live[live.length - 1], now))
+    } catch (err) {
+      log(`live stop check ${id} failed: ${err?.message ?? err}`)
+    }
+  }
+  // lower-timeframe confirmation trades: stop on the live 5m price, once their entry has been posted and the exit is not
+  for (const [id, o] of rzcOpen) {
+    const waiting = o.open.filter((t) => hasSent(state, `rzc|${o.symbol}|${o.tf}|${t.side}|${t.entryT}`) && !hasSent(state, `rzc|${o.symbol}|${o.tf}|${t.side}|${t.entryT}|exit`))
+    if (!waiting.length) continue
+    try {
+      const live = await fetchCandles(o.symbol, '5m', 3, now)
+      pending.push(...rzConfirmLiveStops(o.symbol, o.tf, waiting, live[live.length - 1], now))
     } catch (err) {
       log(`live stop check ${id} failed: ${err?.message ?? err}`)
     }

@@ -151,7 +151,9 @@ export interface BotConfig {
    * with no opposite arrow in between). Stop: the RZ swing. Exit: the first opposite bulb on `exitTf`. Default:
    * 1H / 2H RZ → 30m arrow and 30m exit; 3H / 4H RZ → 1H arrow and 1H exit. null = off.
    */
-  rzArrow: { symbols: BotSymbol[]; setups: { htfs: string[]; tf: string; exitTf: string }[] } | null
+  rzArrow: { symbols: BotSymbol[]; setups: { htfs: string[]; tf: string; exitTf: string; rearm: boolean }[] } | null
+  /** Lower-timeframe RZ + arrow + candle-close confirmation (50% out on the opposite bulb, rest on the opposite RZ + arrow or the stop), with a CPR filter. null = off. */
+  rzConfirm: { setups: { symbol: BotSymbol; tf: '5m' | '15m'; cpr: 'none' | 'daily' | 'weekly' | 'either' }[] } | null
 }
 
 export const DEFAULT_CONFIG: BotConfig = {
@@ -170,6 +172,7 @@ export const DEFAULT_CONFIG: BotConfig = {
   summary: { time: '17:55', timeZone: 'America/New_York' },
   bulbMtf: null,
   rzArrow: null,
+  rzConfirm: null,
 }
 
 /** Seconds per timeframe string the bot accepts. */

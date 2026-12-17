@@ -104,6 +104,19 @@ export function parseConfig(input: unknown): BotConfig {
       c.bulbMtf = { symbols: [...new Set(syms as BotSymbol[])] }
     } else throw new Error('bulbMtf must be null or {"symbols": ["XAUTUSD"]}')
   }
+  if (input.rzConfirm !== undefined) {
+    if (input.rzConfirm === null) c.rzConfirm = null
+    else if (isObj(input.rzConfirm) && Array.isArray(input.rzConfirm.setups)) {
+      const cprs = ['none', 'daily', 'weekly', 'either']
+      const setups = (input.rzConfirm.setups as any[]).map((s, i) => {
+        if (!isObj(s) || !BOT_SYMBOLS.includes(s.symbol as BotSymbol)) throw new Error(`rzConfirm: setups[${i}].symbol must be one of ${BOT_SYMBOLS.join(', ')}`)
+        if (s.tf !== '5m' && s.tf !== '15m') throw new Error(`rzConfirm: setups[${i}].tf must be 5m or 15m`)
+        if (!cprs.includes(String(s.cpr))) throw new Error(`rzConfirm: setups[${i}].cpr must be one of ${cprs.join(', ')}`)
+        return { symbol: s.symbol as BotSymbol, tf: s.tf as '5m' | '15m', cpr: s.cpr as 'none' | 'daily' | 'weekly' | 'either' }
+      })
+      c.rzConfirm = { setups }
+    } else throw new Error('rzConfirm must be null or {"setups": [{"symbol": "BTCUSD", "tf": "5m", "cpr": "weekly"}]}')
+  }
   if (input.rzArrow !== undefined) {
     if (input.rzArrow === null) c.rzArrow = null
     else if (isObj(input.rzArrow)) {
@@ -122,7 +135,7 @@ export function parseConfig(input: unknown): BotConfig {
         if (!RZ_TFS.includes(tf as string)) throw new Error(`rzArrow: setups[${i}] arrow timeframe "${String(tf)}" is not one of ${RZ_TFS.join(', ')}`)
         const exitTf = u.exitTf ?? tf
         if (!RZ_TFS.includes(exitTf as string)) throw new Error(`rzArrow: setups[${i}] exit timeframe "${String(exitTf)}" is not one of ${RZ_TFS.join(', ')}`)
-        return { htfs: sortTfs(htfs as string[]).reverse(), tf: tf as string, exitTf: exitTf as string }
+        return { htfs: sortTfs(htfs as string[]).reverse(), tf: tf as string, exitTf: exitTf as string, rearm: u.rearm === true }
       })
       if (new Set(setups.map((u) => u.tf)).size !== setups.length) throw new Error('rzArrow: each setup needs its own arrow timeframe')
       setups.sort((x, y) => RZ_SEC[x.tf] - RZ_SEC[y.tf])
@@ -136,15 +149,15 @@ export function parseConfig(input: unknown): BotConfig {
 const RZ_TFS = ['15m', '30m', '1h', '2h', '4h']
 /** RZ timeframes: 3H is built from 1H candles (the feed has none). */
 const RZ_HTFS = ['15m', '30m', '1h', '2h', '3h', '4h']
-/** Default pairing: 1H / 2H RZ with 30m arrows and 30m exit bulbs; 3H / 4H RZ with 1H arrows and 1H exit bulbs; 15m RZ with 15m arrows and 15m exit bulbs. */
+/** Default pairings: 1H / 2H RZ with 30m arrows and exits; 4H / 3H / 1H RZ with 1H arrows and exits; 4H RZ with 4H arrows and exits. `rearm` = a zone may trade again after a bulb exit once its label moved (opt-in; the 30m pairing stays off). */
 const RZ_DEFAULT_SETUPS = [
-  { htfs: ['2h', '1h'], tf: '30m', exitTf: '30m' },
-  { htfs: ['4h', '3h'], tf: '1h', exitTf: '1h' },
-  { htfs: ['15m'], tf: '15m', exitTf: '15m' },
+  { htfs: ['2h', '1h'], tf: '30m', exitTf: '30m', rearm: false },
+  { htfs: ['4h', '3h', '1h'], tf: '1h', exitTf: '1h', rearm: true },
+  { htfs: ['4h'], tf: '4h', exitTf: '4h', rearm: true },
 ]
 const RZ_SEC: Record<string, number> = { ...TF_SECONDS, '3h': 10800 }
 
 /** Number of watchers a config will run (symbols × watcher entries), for the start-up message. */
 export function countWatchers(c: BotConfig): number {
-  return c.symbols.length * (c.eagle.length + c.indibot.length + c.footprint.length + (c.blocks ? 1 : 0)) + (c.bulbMtf ? c.bulbMtf.symbols.length : 0) + (c.rzArrow ? c.rzArrow.symbols.length : 0)
+  return c.symbols.length * (c.eagle.length + c.indibot.length + c.footprint.length + (c.blocks ? 1 : 0)) + (c.bulbMtf ? c.bulbMtf.symbols.length : 0) + (c.rzArrow ? c.rzArrow.symbols.length : 0) + (c.rzConfirm ? c.rzConfirm.setups.length : 0)
 }

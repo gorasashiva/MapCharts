@@ -427,9 +427,12 @@ export interface RzArrowOptions {
   arrowSmaLen: number
   /** Arrow-timeframe candles after the one that closes with the label in which the arrow may come. */
   window: number
+  /** After a bulb exit, a zone may trade again once its label has moved (a new extreme after the exit). Off = one
+   *  trade per zone unless it was stopped out. Replayed on XAUT Oct–Dec 2026 it added losing trades, so it is opt-in. */
+  rearmOnLabelMove: boolean
 }
 
-export const RZ_ARROW_DEFAULTS: RzArrowOptions = { arrowRsiLen: 14, arrowSmaLen: 14, window: 3 }
+export const RZ_ARROW_DEFAULTS: RzArrowOptions = { arrowRsiLen: 14, arrowSmaLen: 14, window: 3, rearmOnLabelMove: false }
 
 export interface RzArrowTrade {
   /** Arrow timeframe (30m / 1H): each is its own alert stream. */
@@ -629,7 +632,7 @@ export function rzArrowTrades(
     const arrows = rsiSmaArrows(bars, o.arrowRsiLen, o.arrowSmaLen)
     // `${htf}|${phase}` zones that gave a trade on this arrow timeframe → close time from which the zone may give
     // another one: after a stop-out, from the candle that hit the stop on (re-entry); otherwise never
-    const busy = new Map<string, number>()
+    const busy = new Map<string, { from: number; freshLabel: boolean }>()
     for (let k = 0; k < bars.length; k++) {
       const ck = bars[k].time + atf.tfMs
       // each zone as the chart shows it at this arrow candle's close
@@ -639,7 +642,11 @@ export function rzArrowTrades(
         const hit: { zi: number; s: RzState; arrow: number }[] = []
         zones.forEach((z, zi) => {
           const s = now[zi]
-          if (!s || s.st !== want || ck < (busy.get(`${z.name}|${s.phase}`) ?? -Infinity)) return
+          // a zone that traded is busy until its exit; after a bulb exit it re-arms only once its label has moved (a new
+          // extreme after the exit), after a stop-out from the stop candle on
+          if (!s || s.st !== want) return
+          const b = busy.get(`${z.name}|${s.phase}`)
+          if (b && (ck < b.from || (b.freshLabel && (!o.rearmOnLabelMove || s.labelT <= b.from)))) return
           // arrow candles from the one the label sits on (the one containing the close that placed it) to this one
           const n = Math.round((ck - Math.ceil(s.labelT / atf.tfMs) * atf.tfMs) / atf.tfMs)
           if (arrows[k] === side) {
@@ -708,7 +715,8 @@ export function rzArrowTrades(
           tr.exitReason = 'bulb'
           tr.exitTf = bulb.tf
         }
-        for (const h of hit) busy.set(`${zones[h.zi].name}|${h.s.phase}`, tr.exitReason === 'stop' ? (tr.exitT as number) : Infinity)
+        const block = tr.exitT === null ? { from: Infinity, freshLabel: false } : { from: tr.exitT, freshLabel: tr.exitReason !== 'stop' }
+        for (const h of hit) busy.set(`${zones[h.zi].name}|${h.s.phase}`, block)
         trades.push(tr)
       }
     }

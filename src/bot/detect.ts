@@ -19,7 +19,7 @@ export function closedOnly(candles: Candle[], tf: string, now: number): Candle[]
 
 const WINDOW = 90
 
-function emptyScene(candles: Candle[], tf: string): Scene {
+export function emptyScene(candles: Candle[], tf: string): Scene {
   return { candles, tfLabel: tf, lines: [], boxes: [], markers: [], series: [], vlines: [] }
 }
 
@@ -345,11 +345,11 @@ export interface RzOpenTrade {
   rzTfs: string[]
 }
 
-export function rzArrowAlerts(symbol: BotSymbol, htfs: RzTf[], arrowTfs: RzTf[], exitTfs: RzTf[], fine: RzTf, sinceClose: number, open?: RzOpenTrade[]): Alert[] {
+export function rzArrowAlerts(symbol: BotSymbol, htfs: RzTf[], arrowTfs: RzTf[], exitTfs: RzTf[], fine: RzTf, sinceClose: number, open?: RzOpenTrade[], rearm = false): Alert[] {
   const out: Alert[] = []
   if (!fine.bars.length) return out
   const names = exitTfs.map((t) => t.name)
-  for (const t of rzArrowTrades(htfs, arrowTfs, exitTfs, fine)) {
+  for (const t of rzArrowTrades(htfs, arrowTfs, exitTfs, fine, rearm ? { rearmOnLabelMove: true } : {})) {
     const entryKey = `rzarrow|${symbol}|${t.tf}|${t.side}|${t.entryT}`
     const common = { kind: 'rzarrow' as const, symbol, tf: t.tf, side: t.side, scene: emptyScene([], t.tf), textOnly: true }
     if (t.entryT > sinceClose) {
