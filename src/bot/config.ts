@@ -142,6 +142,20 @@ export function parseConfig(input: unknown): BotConfig {
       c.rzArrow = { symbols: [...new Set(syms as BotSymbol[])], setups }
     } else throw new Error('rzArrow must be null or {"symbols": ["XAUTUSD"], "setups": [{"htfs": ["2h", "1h"], "tf": "30m"}, {"htfs": ["4h", "3h"], "tf": "1h"}]}')
   }
+  if (input.gex !== undefined) {
+    if (input.gex === null) c.gex = null
+    else if (isObj(input.gex)) {
+      const syms = (v: unknown, where: string): BotSymbol[] => {
+        if (!Array.isArray(v)) throw new Error(`gex: ${where} must be a list of symbols`)
+        for (const s of v) if (!BOT_SYMBOLS.includes(s as BotSymbol)) throw new Error(`gex: ${where} "${String(s)}" is not one of ${BOT_SYMBOLS.join(', ')}`)
+        return [...new Set(v as BotSymbol[])]
+      }
+      const ideas = syms(input.gex.ideas ?? ['XAUTUSD', 'BTCUSD'], 'ideas')
+      for (const s of ideas) if (s === 'ETHUSD') throw new Error('gex: ideas has no tested setup for ETHUSD (gold and BTC only)')
+      c.gex = { ideas, imbalance: syms(input.gex.imbalance ?? ['XAUTUSD', 'BTCUSD', 'ETHUSD'], 'imbalance') }
+      if (!c.gex.ideas.length && !c.gex.imbalance.length) throw new Error('gex: turn on ideas or imbalance for at least one symbol, or set gex to null')
+    } else throw new Error('gex must be null or {"ideas": ["XAUTUSD", "BTCUSD"], "imbalance": ["XAUTUSD", "BTCUSD", "ETHUSD"]}')
+  }
   return c
 }
 
@@ -159,5 +173,5 @@ const RZ_SEC: Record<string, number> = { ...TF_SECONDS, '3h': 10800 }
 
 /** Number of watchers a config will run (symbols × watcher entries), for the start-up message. */
 export function countWatchers(c: BotConfig): number {
-  return c.symbols.length * (c.eagle.length + c.indibot.length + c.footprint.length + (c.blocks ? 1 : 0)) + (c.bulbMtf ? c.bulbMtf.symbols.length : 0) + (c.rzArrow ? c.rzArrow.symbols.length : 0) + (c.rzConfirm ? c.rzConfirm.setups.length : 0)
+  return c.symbols.length * (c.eagle.length + c.indibot.length + c.footprint.length + (c.blocks ? 1 : 0)) + (c.bulbMtf ? c.bulbMtf.symbols.length : 0) + (c.rzArrow ? c.rzArrow.symbols.length : 0) + (c.rzConfirm ? c.rzConfirm.setups.length : 0) + (c.gex ? 1 : 0)
 }

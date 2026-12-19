@@ -25,7 +25,7 @@ export const SYMBOL_INFO: Record<BotSymbol, SymbolInfo> = {
   ETHUSD: { name: 'ETH', long: 'Ether (ETH/USD)', decimals: 2, rowSize: 0.5 },
 }
 
-export type AlertKind = 'indibot' | 'eagle' | 'footprint' | 'block' | 'bulbmtf' | 'rzarrow'
+export type AlertKind = 'indibot' | 'eagle' | 'footprint' | 'block' | 'bulbmtf' | 'rzarrow' | 'gex'
 
 /** Colour roles; the renderer maps them to the palette. */
 export type Tone = 'long' | 'short' | 'entry' | 'stop' | 'target' | 'neutral' | 'info'
@@ -154,6 +154,13 @@ export interface BotConfig {
   rzArrow: { symbols: BotSymbol[]; setups: { htfs: string[]; tf: string; exitTf: string; rearm: boolean }[] } | null
   /** Lower-timeframe RZ + arrow + candle-close confirmation (50% out on the opposite bulb, rest on the opposite RZ + arrow or the stop), with a CPR filter. null = off. */
   rzConfirm: { setups: { symbol: BotSymbol; tf: '5m' | '15m'; cpr: 'none' | 'daily' | 'weekly' | 'either' }[] } | null
+  /**
+   * GEX alerts from the GEX tab's snapshots (src/bot/gexAlerts.ts), text only. `ideas`: symbols whose replay-tested
+   * short setups are posted on 1m closes (gold: call-wall break-down and HVL rejection; BTC: HVL rejection in
+   * negative GEX), each followed by its 60-minute result. `imbalance`: symbols posted when call GEX ≥ 2× put GEX or
+   * the other way round. Every post is also appended to the forward-test log. null = off.
+   */
+  gex: { ideas: BotSymbol[]; imbalance: BotSymbol[] } | null
 }
 
 export const DEFAULT_CONFIG: BotConfig = {
@@ -173,6 +180,7 @@ export const DEFAULT_CONFIG: BotConfig = {
   bulbMtf: null,
   rzArrow: null,
   rzConfirm: null,
+  gex: null,
 }
 
 /** Seconds per timeframe string the bot accepts. */
