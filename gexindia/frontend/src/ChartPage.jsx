@@ -15,6 +15,22 @@ function ema(data, n) {
   })
 }
 
+// The Telegram bot's GEX posts, shown for 5 minutes in the chart's bottom-left corner
+const SETUP_NAMES = { 'cr-break': 'closed below call wall', 'hvl-reject': 'rejected at HVL' }
+function botAlertText(a) {
+  const pts = (v) => `${v >= 0 ? '+' : '−'}${num(Math.abs(v), 2)}`
+  if (a.type === 'idea') return `🔻 SELL idea · ${SETUP_NAMES[a.setup] ?? a.setup} ${num(a.level, 2)} · sell ${num(a.entry, 2)} · target ${num(a.target, 2)} · stop ${num(a.stop, 2)}`
+  if (a.type === 'result') {
+    const head = a.result === 'win' ? '✅ Target hit' : a.result === 'loss' ? '❌ Stop hit' : '➖ No target or stop in 60 min'
+    return `${head} · ${SETUP_NAMES[a.setup] ?? a.setup} sell · ${pts(a.pts)} pts`
+  }
+  if (a.type === 'imbalance') {
+    const calls = a.side === 'calls'
+    return `⚖️ ${calls ? 'Calls' : 'Puts'} are ${Number(a.ratio).toFixed(1)}× ${calls ? 'puts' : 'calls'} · ${calls ? 'moves tend to slow, range between walls' : 'moves tend to speed up, levels break easier'}`
+  }
+  return null
+}
+
 export default function ChartPage({ board, symbol }) {
   const el = useRef(null)
   const chart = useRef(null)
@@ -28,6 +44,7 @@ export default function ChartPage({ board, symbol }) {
   const [info, setInfo] = useState('')
   const [err, setErr] = useState(null)
   const [dayOpen, setDayOpen] = useState(null)
+  const [botAlerts, setBotAlerts] = useState([])
 
   // create chart once
   useEffect(() => {
@@ -115,6 +132,17 @@ export default function ChartPage({ board, symbol }) {
     return () => { alive = false; clearInterval(id) }
   }, [symbol, board.replay])
 
+  // Telegram posts from the last 5 minutes (live only)
+  useEffect(() => {
+    setBotAlerts([])
+    if (board.replay) return undefined
+    let alive = true
+    const load = () => api('bot-alerts', { symbol, minutes: 5 }).then((d) => alive && setBotAlerts(d)).catch(() => {})
+    load()
+    const id = setInterval(load, 15000)
+    return () => { alive = false; clearInterval(id) }
+  }, [symbol, board.replay])
+
   // level lines
   useEffect(() => {
     const s = series.current.candles
@@ -199,6 +227,18 @@ export default function ChartPage({ board, symbol }) {
             </div>
             {nearestAbove && (
               <div className="badge" style={{ top: 186 }}>▲ {above.length} above · {nearestAbove.name} <b>{num(nearestAbove.level)}</b></div>
+            )}
+            {botAlerts.length > 0 && (
+              <div className="bot-alerts">
+                {botAlerts.slice(0, 3).map((a) => {
+                  const text = botAlertText(a)
+                  return text && (
+                    <div key={`${a.type}|${a.key}`} className={`bot-alert bot-alert-${a.type}`} title={`Sent to Telegram ${new Date(Date.now() - a.age_s * 1000).toLocaleTimeString('en-GB', { timeZone: 'Asia/Kolkata' })} IST · disappears after 5 min`}>
+                      {text}<span className="muted"> · {a.age_s < 60 ? 'just now' : `${Math.floor(a.age_s / 60)}m ago`}</span>
+                    </div>
+                  )
+                })}
+              </div>
             )}
             {nearestBelow && (
               <div className="badge" style={{ bottom: 40 }}>▼ {below.length} below · {nearestBelow.name} <b>{num(nearestBelow.level)}</b></div>

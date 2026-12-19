@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timezone
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -114,6 +117,39 @@ async def candles(symbol: str, interval: int = 1, day: str | None = None):
 @app.get("/api/dayopen")
 async def dayopen(symbol: str):
     return await _guard(engine.day_open(symbol))
+
+
+# The Telegram bot's GEX posts (bot/telegramBot.mjs appends each one to this log), shown briefly on the chart
+BOT_ALERTS_LOG = Path(os.environ.get("BOT_ALERTS_LOG", "/var/lib/candl/telegram/gex-forward.ndjson"))
+
+
+def recent_bot_alerts(symbol: str, seconds: int, log: Path = BOT_ALERTS_LOG) -> list[dict]:
+    """Posts for `symbol` (XAUT / BTC / ETH) logged in the last `seconds`, newest first, each with its age."""
+    try:
+        with log.open("rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - 65536))
+            tail = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return []
+    now = datetime.now(timezone.utc)
+    out = []
+    for line in tail:
+        try:
+            r = json.loads(line)
+            logged = datetime.fromisoformat(str(r["loggedAt"]).replace("Z", "+00:00"))
+        except (ValueError, KeyError, TypeError):
+            continue  # the first line of the tail may be cut
+        age = (now - logged).total_seconds()
+        if r.get("symbol") == f"{symbol}USD" and -60 <= age < seconds:
+            out.append({**r, "age_s": max(0, round(age))})
+    return out[::-1]
+
+
+@app.get("/api/bot-alerts")
+async def bot_alerts(symbol: str, minutes: int = 5):
+    return recent_bot_alerts(symbol, min(max(minutes, 1), 60) * 60)
 
 
 @app.get("/api/settings")
