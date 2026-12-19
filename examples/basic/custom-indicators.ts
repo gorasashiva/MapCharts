@@ -57,6 +57,8 @@ import { vpFade, computeVpFadeModel, drawVpFade, vpFadeTrades, type VpFadeModel 
 import { gannFan, computeGannFanModel, drawGannFan, type GannFanModel } from './gannFan'
 import { bullseyeOf, computeBullseyeModel, drawBullseye, type BullseyeModel } from './bullseyeOf'
 import { fvgMid, computeFvgMidModel, drawFvgMid, type FvgMidModel } from './fvgMid'
+import { iofedFvgBpr, computeIofedFvgBprModel, drawIofedFvgBpr, type IofedFvgBprModel } from './iofedFvgBpr'
+import { obSd, computeObSdModel, drawObSd, type ObSdModel } from './obSd'
 import { sdAlpha, computeSdAlphaModel, drawSdAlpha, type SdAlphaModel } from './sdAlpha'
 import { vwapEmaAngle, computeVwapEmaAngleModel, drawVwapEmaAngle, type VwapEmaAngleModel } from './vwapEmaAngle'
 import { dcCprBb, computeDcCprBbModel, drawDcCprBb, type DcCprBbModel } from './dcCprBb'
@@ -1580,7 +1582,7 @@ function salaarSignals(candles: Candle[], params: Record<string, number>): Signa
  *  leg a full recompute would find, silently freezing the plotted levels.
  *  See lionPivots/lionFindLeg above: the swing search needs pivots from the
  *  full loaded history, not just the last `warmupBars` candles. */
-export const FULL_HISTORY_INDICATOR_IDS = new Set<string>([lionIndicator.id, shadow1sc.id, zigzagFib.id, sessionReversal.id, rangeBreakout.id, renkoFade.id, sessionsIndicator.id, sessionsV2Indicator.id, marketStructure.id, smcTopDown.id, mtfCisd.id, hlBlocks.id, aiTrades.id, bulbArrow.id, bulbArrowMtf.id, bulbMtf.id, flyingCpr.id, tpoFade.id, fvgMid.id, sdAlpha.id, tpoTv.id, tpoStrategy.id, vpFade.id, gannFan.id, bullseyeOf.id, vwapEmaAngle.id, dcCprBb.id, nyFade.id, eagleScalping.id, eagleScalpingV2.id, superIndibot.id])
+export const FULL_HISTORY_INDICATOR_IDS = new Set<string>([lionIndicator.id, shadow1sc.id, zigzagFib.id, sessionReversal.id, rangeBreakout.id, renkoFade.id, sessionsIndicator.id, sessionsV2Indicator.id, marketStructure.id, smcTopDown.id, mtfCisd.id, hlBlocks.id, aiTrades.id, bulbArrow.id, bulbArrowMtf.id, bulbMtf.id, flyingCpr.id, tpoFade.id, fvgMid.id, sdAlpha.id, tpoTv.id, tpoStrategy.id, vpFade.id, gannFan.id, bullseyeOf.id, vwapEmaAngle.id, dcCprBb.id, nyFade.id, eagleScalping.id, eagleScalpingV2.id, superIndibot.id, iofedFvgBpr.id, obSd.id])
 
 const SIGNAL_SOURCES: Record<string, (candles: Candle[], params: Record<string, number>) => Signal[]> = {
   [chotaPanditV3.id]: chotaSignals,
@@ -1747,6 +1749,14 @@ const CANVAS_SOURCES: Record<string, CanvasSource> = {
     compute: computeFvgMidModel,
     draw: (g, conv, rect, candles, model, ctx) => drawFvgMid(g, conv, rect, candles, model as FvgMidModel, ctx),
   },
+  [iofedFvgBpr.id]: {
+    compute: computeIofedFvgBprModel,
+    draw: (g, conv, rect, candles, model, ctx) => drawIofedFvgBpr(g, conv, rect, candles, model as IofedFvgBprModel, ctx),
+  },
+  [obSd.id]: {
+    compute: computeObSdModel,
+    draw: (g, conv, rect, candles, model, ctx) => drawObSd(g, conv, rect, candles, model as ObSdModel, ctx),
+  },
   [sdAlpha.id]: {
     compute: computeSdAlphaModel,
     draw: (g, conv, rect, candles, model, ctx) => drawSdAlpha(g, conv, rect, candles, model as SdAlphaModel, ctx),
@@ -1840,6 +1850,8 @@ export const CUSTOM_INDICATORS: IndicatorDef[] = [
   flyingCpr,
   tpoFade,
   fvgMid,
+  iofedFvgBpr,
+  obSd,
   sdAlpha,
   tpoTv,
   vwapEmaAngle,
