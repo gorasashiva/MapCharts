@@ -269,17 +269,17 @@ describe('re-entry after a stop and live stop alerts', () => {
 })
 
 describe('rzArrow config', () => {
-  it('defaults to gold: 1H / 2H RZ with 30m arrows and exits, 3H / 4H RZ with 1H arrows and exits', () => {
+  it('defaults to gold: 1H / 2H RZ with 30m arrows, 4H / 3H / 1H RZ with 1H arrows, 4H RZ with 4H arrows', () => {
     const c = parseConfig({ rzArrow: {} })
     expect(c.rzArrow).toEqual({
       symbols: ['XAUTUSD'],
       setups: [
-        { htfs: ['2h', '1h'], tf: '30m', exitTf: '30m' },
-        { htfs: ['4h', '3h'], tf: '1h', exitTf: '1h' },
-        { htfs: ['15m'], tf: '15m', exitTf: '15m' },
-      ].sort((a, b) => (a.tf === '15m' ? -1 : b.tf === '15m' ? 1 : 0)),
+        { htfs: ['2h', '1h'], tf: '30m', exitTf: '30m', rearm: false },
+        { htfs: ['4h', '3h', '1h'], tf: '1h', exitTf: '1h', rearm: true },
+        { htfs: ['4h'], tf: '4h', exitTf: '4h', rearm: true },
+      ],
     })
-    expect(parseConfig({ rzArrow: { setups: [{ htfs: ['3h', '4h'], tf: '1h' }] } }).rzArrow?.setups).toEqual([{ htfs: ['4h', '3h'], tf: '1h', exitTf: '1h' }])
+    expect(parseConfig({ rzArrow: { setups: [{ htfs: ['3h', '4h'], tf: '1h' }] } }).rzArrow?.setups).toEqual([{ htfs: ['4h', '3h'], tf: '1h', exitTf: '1h', rearm: false }])
     expect(countWatchers({ ...c, symbols: [], bulbMtf: null })).toBe(1)
     expect(() => parseConfig({ rzArrow: { setups: [{ htfs: ['4h'], tf: '3h' }] } })).toThrow(/3h/)
     expect(() => parseConfig({ rzArrow: { setups: [{ htfs: ['4h'], tf: '1h' }, { htfs: ['3h'], tf: '1h' }] } })).toThrow(/own arrow timeframe/)
