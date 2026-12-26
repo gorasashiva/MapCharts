@@ -21,12 +21,10 @@
 //   TELEGRAM_BOT_TOKEN   from @BotFather        TELEGRAM_CHAT_ID   the channel id (e.g. -1001234567890)
 //   TAPE_DIR             default /var/lib/candl/tape (the recorder's files, read directly for footprint data)
 //   BOT_STATE            default /var/lib/candl/telegram/state.json
-//   GEX_DB               default /var/lib/candl/gexindia/gex.sqlite3 (the GEX tab's snapshots, opened read-only)
-//   GEX_LOG              default /var/lib/candl/telegram/gex-forward.ndjson (every GEX post, for the forward test)
-// Options: --config <file>  --state <file>  --gex-db <file>  --tape-dir <dir> (override TAPE_DIR, e.g. an exported tape on a laptop)
+// Options: --config <file>  --state <file>  --tape-dir <dir> (override TAPE_DIR, e.g. an exported tape on a laptop)
 //
 // The token is never printed; every error message is scrubbed before it is logged.
-import { appendFileSync, createReadStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { createGunzip } from 'node:zlib'
 import path from 'node:path'
@@ -35,13 +33,12 @@ import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
 import { blockAlerts, bulbMtfAlerts, closedOnly, rzArrowAlerts, rzArrowLiveStops, eagleAlerts, FpBuilder, footprintAlerts, indibotAlerts } from '../src/bot/detect.ts'
 import { rzConfirmAlerts, rzConfirmLiveStops } from '../src/bot/rzConfirmAlerts.ts'
 import { rzConfirmTrades } from '../src/overlays/rzConfirmModel.ts'
-import { frontSnap, gexIdeas, GEX_WINDOW_MIN, GEX_SETUPS, ideaAlert, imbalanceAlert, imbalanceStep, resultAlert, scoreIdea } from '../src/bot/gexAlerts.ts'
 import { aggregateMtf } from '../src/overlays/bulbArrowMtfModel.ts'
 import { drawScene, IMAGE_H, IMAGE_W } from '../src/bot/chartDraw.ts'
 import { countWatchers, parseConfig } from '../src/bot/config.ts'
 import { barClose, captionOnline, fmtTime } from '../src/bot/format.ts'
 import { captionSummary, daySummary, summaryDue, summaryEndingAt } from '../src/bot/summary.ts'
-import { emptyState, getSince, hasSent, markSent, parseState, prune, setSince } from '../src/bot/state.ts'
+import { emptyState, getMessageId, getSince, hasSent, markSent, parseState, prune, setMessageId, setSince } from '../src/bot/state.ts'
 import { canPost } from '../src/bot/schedule.ts'
 import { redact, sendMessage, sendPhoto } from '../src/bot/telegram.ts'
 import { SYMBOL_INFO, TF_SECONDS } from '../src/bot/types.ts'
@@ -67,8 +64,6 @@ const TAPE_DIR = opt('tape-dir', process.env.TAPE_DIR ?? '/var/lib/candl/tape')
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN ?? ''
 const CHAT = process.env.TELEGRAM_CHAT_ID ?? ''
 const creds = { token: TOKEN, chatId: CHAT }
-const GEX_DB = opt('gex-db', process.env.GEX_DB ?? '/var/lib/candl/gexindia/gex.sqlite3')
-const GEX_LOG = process.env.GEX_LOG ?? (DRY ? path.join(OUT_DIR, 'gex-forward-dryrun.ndjson') : '/var/lib/candl/telegram/gex-forward.ndjson')
 const STATE_FILE = opt('state', process.env.BOT_STATE ?? (DRY ? path.join(OUT_DIR, 'state-dryrun.json') : '/var/lib/candl/telegram/state.json'))
 
 const log = (...a) => console.log(new Date().toISOString(), ...a.map((x) => redact(String(x), TOKEN)))
@@ -196,6 +191,8 @@ const captionOf = (alert) => (config.style === 'detailed' ? alert.caption : aler
 
 let lastSend = 0
 async function deliver(alert) {
+  const replyToMessageId = alert.requires ? getMessageId(state, alert.requires) : undefined
+  const sendOptions = replyToMessageId === undefined ? {} : { replyToMessageId }
   if (alert.textOnly) {
     if (DRY) {
       mkdirSync(OUT_DIR, { recursive: true })
@@ -206,13 +203,14 @@ async function deliver(alert) {
     }
     const wait = 1300 - (Date.now() - lastSend)
     if (wait > 0) await sleep(wait)
-    const res = await sendMessage(creds, captionOf(alert))
+    const res = await sendMessage(creds, captionOf(alert), fetch, undefined, sendOptions)
     lastSend = Date.now()
     if (!res.ok) {
       log(`send failed for ${alert.key}: ${res.description ?? res.status}`)
       return false
     }
-    log(`sent ${alert.key}`)
+    if (res.messageId !== undefined) setMessageId(state, alert.key, res.messageId)
+    log(`sent ${alert.key}${replyToMessageId === undefined ? '' : ` as reply to ${alert.requires}`}`)
     return true
   }
   const png = render(alert)
@@ -227,13 +225,14 @@ async function deliver(alert) {
   // stay well inside Telegram's per-chat rate limit
   const wait = 1300 - (Date.now() - lastSend)
   if (wait > 0) await sleep(wait)
-  const res = await sendPhoto(creds, png, captionOf(alert))
+  const res = await sendPhoto(creds, png, captionOf(alert), fetch, undefined, sendOptions)
   lastSend = Date.now()
   if (!res.ok) {
     log(`send failed for ${alert.key}: ${res.description ?? res.status}`)
     return false
   }
-  log(`sent ${alert.key}`)
+  if (res.messageId !== undefined) setMessageId(state, alert.key, res.messageId)
+  log(`sent ${alert.key}${replyToMessageId === undefined ? '' : ` as reply to ${alert.requires}`}`)
   return true
 }
 
@@ -251,8 +250,6 @@ for (const symbol of config.bulbMtf?.symbols ?? []) watchers.push({ kind: 'bulbm
 for (const symbol of config.rzArrow?.symbols ?? []) watchers.push({ kind: 'rzarrow', symbol, tf: config.rzArrow.setups[0].tf, id: `rzarrow|${symbol}` })
 // Lower-timeframe RZ + arrow + candle-close confirmation with a CPR filter: evaluated after every close of its timeframe
 for (const s of config.rzConfirm?.setups ?? []) watchers.push({ kind: 'rzconfirm', symbol: s.symbol, tf: s.tf, cpr: s.cpr, id: `rzconfirm|${s.symbol}|${s.tf}` })
-// GEX ideas and call / put imbalance: one watcher for all its symbols, after every 1m close
-if (config.gex) watchers.push({ kind: 'gex', symbol: 'ALL', tf: '1m', id: 'gex' })
 
 const lastTrigger = new Map()
 /** RZ + arrow trades still open after each watcher's last run: their stops are checked on the live price. */
@@ -315,118 +312,7 @@ async function maybeSummary(now, shared) {
   }
 }
 
-// ---------------------------------------------------------------- GEX alerts -----------------------------------
-/** The GEX tab's symbol for a bot symbol (XAUTUSD → XAUT). */
-const gexSym = (symbol) => symbol.replace(/USD$/, '')
-let gexDb = null
-async function gexRows(symbol, fromMs, toMs) {
-  if (!gexDb) {
-    const { DatabaseSync } = await import('node:sqlite')
-    gexDb = new DatabaseSync(GEX_DB, { readOnly: true })
-  }
-  return gexDb
-    .prepare('select expiry, ts, spot, call_gex as callGex, put_gex as putGex, net_gex as net, hvl, cr, ps from snapshots where symbol = ? and ts > ? and ts <= ? order by ts')
-    .all(gexSym(symbol), fromMs / 1000, toMs / 1000)
-    .map((r) => ({ ...r, ts: Math.round(r.ts * 1000) }))
-}
-function gexLog(rec) {
-  try {
-    mkdirSync(path.dirname(GEX_LOG), { recursive: true })
-    appendFileSync(GEX_LOG, `${JSON.stringify({ ...rec, loggedAt: new Date().toISOString() })}\n`)
-  } catch (err) {
-    log(`gex log write failed: ${err?.message ?? err}`)
-  }
-}
-/** Ideas waiting for their 60-minute result (restored from the forward-test log after a restart). */
-const gexOpen = new Map()
-function restoreGexOpen(now) {
-  if (!existsSync(GEX_LOG)) return
-  const done = new Set()
-  const ideas = []
-  for (const line of readFileSync(GEX_LOG, 'utf8').split('\n')) {
-    if (!line) continue
-    try {
-      const r = JSON.parse(line)
-      if (r.type === 'result') done.add(r.key)
-      else if (r.type === 'idea' && now - r.barTime < 6 * 3600_000) ideas.push(r)
-    } catch {
-      /* skip a broken line */
-    }
-  }
-  for (const r of ideas) {
-    const setup = GEX_SETUPS.find((s) => s.symbol === r.symbol && s.id === r.setup)
-    if (setup && !done.has(r.key)) gexOpen.set(r.key, { ...r, setup })
-  }
-}
-
-async function runGex(now) {
-  const out = []
-  const ideaSyms = new Set(config.gex.ideas)
-  for (const symbol of new Set([...config.gex.ideas, ...config.gex.imbalance])) {
-    try {
-      if (ideaSyms.has(symbol)) {
-        const bars = closedOnly(await fetchCandles(symbol, '1m', Math.max(90, Math.ceil(LOOKBACK_MS / 60_000) + 20), now), '1m', now)
-        const bars5 = closedOnly(await fetchCandles(symbol, '5m', 300, now), '5m', now)
-        if (bars.length > 2) {
-          const lastBar = bars[bars.length - 1].time
-          const sinceKey = `gex|${symbol}`
-          const since = getSince(state, sinceKey) ?? (LOOKBACK_MS > 0 ? lastBar - LOOKBACK_MS : lastBar)
-          const rows = await gexRows(symbol, Math.max(since, bars[0].time) - 12 * 60_000, now)
-          const hitPrefix = `gexhit|${symbol}|`
-          const lastHit = {}
-          for (const [k, v] of Object.entries(state.since)) if (k.startsWith(hitPrefix)) lastHit[k.slice(hitPrefix.length)] = v
-          const ideas = gexIdeas(symbol, bars, bars5, (closeMs) => frontSnap(rows, closeMs), since, lastHit)
-          for (const [k, v] of Object.entries(lastHit)) state.since[hitPrefix + k] = v
-          setSince(state, sinceKey, lastBar)
-          for (const i of ideas) {
-            gexOpen.set(i.key, { ...i, iso: new Date(i.barTime).toISOString() })
-            const a = ideaAlert(i)
-            a.logRecord = { type: 'idea', key: i.key, symbol, setup: i.setup.id, barTime: i.barTime, iso: new Date(i.barTime).toISOString(), entry: i.entry, level: i.level, levelName: i.setup.level, atr: i.atr, stop: i.stop, target: i.target, net: i.net, expiry: i.expiry }
-            out.push(a)
-          }
-        }
-      }
-      if (config.gex.imbalance.includes(symbol)) {
-        const s = frontSnap(await gexRows(symbol, now - 12 * 60_000, now), now)
-        if (s) {
-          const k = `gexImb|${symbol}|`
-          const prev = { armed: state.since[`${k}armed`] ?? 0, lastCalls: state.since[`${k}calls`] ?? -Infinity, lastPuts: state.since[`${k}puts`] ?? -Infinity }
-          const step = imbalanceStep(prev, s, now)
-          state.since[`${k}armed`] = step.state.armed
-          if (Number.isFinite(step.state.lastCalls)) state.since[`${k}calls`] = step.state.lastCalls
-          if (Number.isFinite(step.state.lastPuts)) state.since[`${k}puts`] = step.state.lastPuts
-          if (step.fire) {
-            const a = imbalanceAlert(symbol, step.fire, step.ratio, s, now)
-            a.logRecord = { type: 'imbalance', key: a.key, symbol, side: step.fire === 1 ? 'calls' : 'puts', ratio: step.ratio, t: now, iso: new Date(now).toISOString(), spot: s.spot, callGex: s.callGex, putGex: s.putGex, cr: s.cr, hvl: s.hvl, ps: s.ps, expiry: s.expiry }
-            out.push(a)
-          }
-        }
-      }
-    } catch (err) {
-      log(`gex ${symbol} failed: ${err?.message ?? err}`)
-    }
-  }
-  // 60-minute results (first touch of 1 ATR target / stop), once the window has closed
-  for (const [key, i] of gexOpen) {
-    const end = i.barTime + (GEX_WINDOW_MIN + 1) * 60_000
-    if (now < end + 5_000) continue
-    try {
-      const bars = closedOnly(await fetchCandles(i.symbol, '1m', GEX_WINDOW_MIN + 5, end), '1m', end)
-      const r = scoreIdea(i, bars)
-      if (!r.complete && now - end < 15 * 60_000) continue // candles not in yet: try again next minute
-      gexOpen.delete(key)
-      const a = resultAlert(i, r, end)
-      a.logRecord = { type: 'result', key, symbol: i.symbol, setup: i.setup.id, result: r.result, exit: r.exit, pts: i.entry - r.exit, atr: i.atr, barTime: i.barTime }
-      out.push(a)
-    } catch (err) {
-      log(`gex result ${key} failed: ${err?.message ?? err}`)
-    }
-  }
-  return out
-}
-
 async function runWatcher(w, now, shared) {
-  if (w.kind === 'gex') return runGex(now)
   let alerts = []
   let barTime // newest bar time handled by this run
   if (w.kind === 'rzconfirm') {
@@ -568,10 +454,7 @@ async function cycle(now) {
       log(`skipped (${a.symbol} is posted Monday to Friday only): ${a.key}`)
       continue
     }
-    if (await deliver(a)) {
-      markSent(state, a.key, now)
-      if (a.logRecord) gexLog(a.logRecord)
-    }
+    if (await deliver(a)) markSent(state, a.key, now)
     saveState()
   }
   await maybeSummary(now, shared)
@@ -589,7 +472,7 @@ async function main() {
   }
   log(`bot starting: ${config.symbols.join(', ')} · ${watchers.length} watchers${DRY ? ' · DRY RUN (nothing is sent)' : ''}${ASOF ? ` · as of ${ASOF}` : ''}`)
   if (!DRY && !hasSent(state, '__online__')) {
-    const kinds = [config.indibot.length && 'SUPER INDIBOT', config.eagle.length && 'Eagle Scalping', config.footprint.length && 'Volume Footprint', config.blocks && '1H/4H blocks', config.bulbMtf && 'Bulb MTF 4-TF alignment', config.rzArrow && `Bulb and arrow RZ trades (${config.rzArrow.setups.map((u) => `${u.htfs.join('/')} RZ → ${u.tf} arrow`).join(', ')})`, config.gex && 'GEX ideas + call/put imbalance'].filter(Boolean)
+    const kinds = [config.indibot.length && 'SUPER INDIBOT', config.eagle.length && 'Eagle Scalping', config.footprint.length && 'Volume Footprint', config.blocks && '1H/4H blocks', config.bulbMtf && 'Bulb MTF 4-TF alignment', config.rzArrow && `Bulb and arrow RZ trades (${config.rzArrow.setups.map((u) => `${u.htfs.join('/')} RZ → ${u.tf} arrow`).join(', ')})`].filter(Boolean)
     const r = await sendMessage(creds, captionOnline(config.symbols, countWatchers(config), kinds))
     if (r.ok) {
       markSent(state, '__online__', Date.now())
@@ -600,7 +483,6 @@ async function main() {
     const ok = await sendSummary(summaryEndingAt(ASOF ? Date.parse(ASOF) : Date.now()), new Map())
     process.exit(ok ? 0 : 1)
   }
-  if (config.gex) restoreGexOpen(ASOF ? Date.parse(ASOF) : Date.now())
   if (ONCE) {
     const n = await cycle(ASOF ? Date.parse(ASOF) : Date.now())
     log(`done: ${n} alert${n === 1 ? '' : 's'} found`)

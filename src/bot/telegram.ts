@@ -14,6 +14,11 @@ export interface SendResult {
   messageId?: number
 }
 
+export interface SendOptions {
+  /** Reply to an earlier message in the same chat, keeping position updates together. */
+  replyToMessageId?: number
+}
+
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>
 type SleepLike = (ms: number) => Promise<void>
 
@@ -51,17 +56,18 @@ async function call(creds: TelegramCreds, method: string, body: FormData | strin
 }
 
 /** Send a PNG with an HTML caption (max 1024 chars). */
-export function sendPhoto(creds: TelegramCreds, png: Uint8Array, caption: string, fetchImpl: FetchLike = fetch, sleep: SleepLike = defaultSleep): Promise<SendResult> {
+export function sendPhoto(creds: TelegramCreds, png: Uint8Array, caption: string, fetchImpl: FetchLike = fetch, sleep: SleepLike = defaultSleep, options: SendOptions = {}): Promise<SendResult> {
   const form = new FormData()
   form.set('chat_id', creds.chatId)
   form.set('caption', caption)
   form.set('parse_mode', 'HTML')
+  if (options.replyToMessageId !== undefined) form.set('reply_parameters', JSON.stringify({ message_id: options.replyToMessageId }))
   form.set('photo', new Blob([png as BlobPart], { type: 'image/png' }), 'signal.png')
   return call(creds, 'sendPhoto', form, {}, fetchImpl, sleep)
 }
 
 /** Send a plain HTML message (status lines). */
-export function sendMessage(creds: TelegramCreds, text: string, fetchImpl: FetchLike = fetch, sleep: SleepLike = defaultSleep): Promise<SendResult> {
-  const body = JSON.stringify({ chat_id: creds.chatId, text, parse_mode: 'HTML', disable_web_page_preview: true })
+export function sendMessage(creds: TelegramCreds, text: string, fetchImpl: FetchLike = fetch, sleep: SleepLike = defaultSleep, options: SendOptions = {}): Promise<SendResult> {
+  const body = JSON.stringify({ chat_id: creds.chatId, text, parse_mode: 'HTML', disable_web_page_preview: true, ...(options.replyToMessageId !== undefined ? { reply_parameters: { message_id: options.replyToMessageId } } : {}) })
   return call(creds, 'sendMessage', body, { 'content-type': 'application/json' }, fetchImpl, sleep)
 }

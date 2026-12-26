@@ -71,7 +71,6 @@ function pill(ctx: CanvasRenderingContext2D, text: string, x: number, y: number,
 }
 
 const FOOTER: Record<Alert['kind'], string> = {
-  gex: 'GEX levels from the GEX tab: call wall, gamma flip (HVL), put wall',
   indibot: 'Blue ribbon = EMA 5–34 (grey when bearish) · purple = EMA 200 · shaded boxes: red = risk to the stop, green = reward to the last target',
   eagle: 'BUY / SELL = the bar that confirmed the swing, where you can act · dotted line = the swing itself · red box = risk to the stop, green box = reward to TP5',
   footprint: 'Right panel: buy (green) vs sell (red) volume at each price in the signal bar · strip below: bar delta (buy − sell) · blue box = signal bar range',

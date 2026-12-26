@@ -7,20 +7,27 @@ export interface BotState {
   sent: Record<string, number>
   /** watcher key -> bar time (ms) up to which signals were already handled. */
   since: Record<string, number>
+  /** Telegram message id for each sent alert, used to reply to position updates. */
+  messageIds: Record<string, number>
 }
 
-export const emptyState = (): BotState => ({ v: 1, sent: {}, since: {} })
+export const emptyState = (): BotState => ({ v: 1, sent: {}, since: {}, messageIds: {} })
 
 /** Parse saved JSON; anything unreadable or the wrong shape starts a fresh state instead of crashing. */
 export function parseState(text: string | null | undefined): BotState {
   if (!text) return emptyState()
   try {
     const j = JSON.parse(text) as Partial<BotState>
-    if (j && j.v === 1 && j.sent && typeof j.sent === 'object' && j.since && typeof j.since === 'object') return { v: 1, sent: { ...j.sent }, since: { ...j.since } }
+    if (j && j.v === 1 && j.sent && typeof j.sent === 'object' && j.since && typeof j.since === 'object') return { v: 1, sent: { ...j.sent }, since: { ...j.since }, messageIds: j.messageIds && typeof j.messageIds === 'object' ? { ...j.messageIds } : {} }
   } catch {
     /* corrupt file: start fresh */
   }
   return emptyState()
+}
+
+export const getMessageId = (s: BotState, key: string): number | undefined => s.messageIds[key]
+export const setMessageId = (s: BotState, key: string, messageId: number): void => {
+  s.messageIds[key] = messageId
 }
 
 export const hasSent = (s: BotState, key: string): boolean => key in s.sent

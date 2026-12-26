@@ -8,8 +8,9 @@ import { computeSuperIndibot, SUPER_INDIBOT_DEFAULTS } from '../overlays/superIn
 import { computeFootprintSignals, FP_SETUP_LABEL, FP_SIGNAL_DEFAULTS, type FpBar, type FpSetup } from '../overlays/footprintSignalsModel.ts'
 import { computeHlBlocks, HL_BLOCKS_DEFAULTS } from '../overlays/hlBlocksModel.ts'
 import { alignmentAt, rzArrowTrades, type MtfAlignSlot, type RzTf } from '../overlays/bulbArrowMtfModel.ts'
-import { barClose, both, captionBlock, captionBulbMtf, captionEagle, captionFootprint, captionIndibot, simpleBlock, simpleBulbMtf, simpleEagle, simpleFootprint, simpleIndibot, textRzArrowEntry, textRzArrowExit } from './format.ts'
+import { barClose, both, clipCaption, captionBlock, captionBulbMtf, captionEagle, captionFootprint, captionIndibot, simpleBlock, simpleBulbMtf, simpleEagle, simpleFootprint, simpleIndibot, textRzArrowEntry, textRzArrowExit } from './format.ts'
 import { SYMBOL_INFO, TF_SECONDS, type Alert, type BotSymbol, type Scene, type SceneBox, type SceneLine } from './types.ts'
+import { isProbableProfit, PROBABLE_PROFIT_TAG } from './probableProfit.ts'
 
 /** Candles whose bar has fully closed at `now`. */
 export function closedOnly(candles: Candle[], tf: string, now: number): Candle[] {
@@ -72,6 +73,9 @@ export function indibotAlerts(symbol: BotSymbol, tf: string, candles: Candle[], 
     scene.boxes.push(...lv.boxes)
     scene.markers.push({ t: bar.time, price: bull ? bar.low : bar.high, text: bull ? 'BUY' : 'SELL', tone: bull ? 'long' : 'short', pos: bull ? 'below' : 'above' })
     scene.highlightTime = bar.time
+    const text = both(captionIndibot, simpleIndibot, { symbol, tf, closedAt, plan, prev: before })
+    // ETH / BTC alerts in the day-and-time slots that were profitable: a first line saying so
+    const star = isProbableProfit(symbol, closedAt) ? `<b>${PROBABLE_PROFIT_TAG}</b>\n` : ''
     out.push({
       key: `indibot|${symbol}|${tf}|${bar.time}`,
       kind: 'indibot',
@@ -80,7 +84,8 @@ export function indibotAlerts(symbol: BotSymbol, tf: string, candles: Candle[], 
       time: bar.time,
       side: t.dir,
       headline: `${bull ? 'BUY' : 'SELL'} · SUPER INDIBOT`,
-      ...both(captionIndibot, simpleIndibot, { symbol, tf, closedAt, plan, prev: before }),
+      caption: star ? clipCaption(star + text.caption) : text.caption,
+      simple: star ? clipCaption(star + text.simple) : text.simple,
       scene,
     })
   }
