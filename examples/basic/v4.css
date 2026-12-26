@@ -1549,3 +1549,60 @@ body {
     row-gap: 4px;
   }
 }
+
+/* phones: two header rows. Top: logo, Charts / Options / GEX / DOM and the layout icons. Second: the chart's own
+   controls (symbol, timeframe, chart type, indicators, power tools …), one row that swipes sideways, so nothing is
+   hidden (an older rule hid every dropdown after the symbol on small screens). */
+@media (max-width: 760px) {
+  /* Phones: header becomes rows instead of hiding Chart type / Indicators /
+     Power tools. Row 1: logo, mode tabs, save, theme. Row 2: symbol +
+     timeframes. Row 3: chart type, indicators, tools. */
+  #tv-header, #tv-header.fit-4 {
+    flex-wrap: wrap;
+    height: auto;
+    row-gap: 4px;
+    padding: 4px 6px;
+    overflow: visible;
+  }
+  #tv-header > .tv-sep,
+  #tv-header > .dd:not(.saved-dd),
+  #tv-header > .saved-dd,
+  #tv-header .fs-btn {
+    display: none;
+  }
+  #tv-header > .spot-controls {
+    order: 5;
+    flex: 1 0 100%;
+    max-width: 100%;
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  #tv-header .spot-controls .dd:not(:first-child),
+  #tv-header .spot-controls [data-hide-at] {
+    display: inline-flex;
+  }
+  #tv-header .spot-controls .tv-btn[title^="Visible-range"] {
+    display: none;
+  }
+  /* line break after the timeframes */
+  #tv-header .spot-controls .interval-group + .tv-sep {
+    display: block;
+    flex-basis: 100%;
+    width: 0;
+    height: 0;
+    margin: 0;
+    border: 0;
+  }
+  /* keep header drop-downs on screen */
+  #tv-header .spot-controls .dd-menu {
+    position: fixed;
+    top: 130px;
+    left: 6px;
+    right: auto;
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: calc(100vw - 12px);
+    max-height: calc(100dvh - 140px);
+    overflow: auto;
+  }
+}
