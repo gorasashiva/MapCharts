@@ -176,10 +176,16 @@ export function candleSig(candles: Candle[], params: Record<string, number>): st
 }
 
 /** Corner placement for an on-chart table: 0 top-right, 1 top-left, 2 bottom-right, 3 bottom-left. */
+/** Scale for corner tables / HUDs on narrow charts (phones): they would otherwise cover most of the chart. */
+export function compactScale(rect: Rect): number {
+  return rect.width < 420 ? 0.68 : rect.width < 620 ? 0.8 : 1
+}
+
 export function cornerXY(rect: Rect, w: number, h: number, corner: number, pad = 8, topInset = 30): [number, number] {
   const right = rect.x + rect.width - w - pad
   const left = rect.x + pad
-  const top = rect.y + topInset
+  // narrow (phone) charts: start below the indicator legend in the top-left corner instead of on top of it
+  const top = rect.y + (rect.width < 620 ? Math.max(topInset, 96) : topInset)
   const bottom = rect.y + rect.height - h - pad
   return corner === 1 ? [left, top] : corner === 2 ? [right, bottom] : corner === 3 ? [left, bottom] : [right, top]
 }

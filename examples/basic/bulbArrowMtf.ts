@@ -12,7 +12,7 @@ import { INTERVAL_MS, type Interval } from '../../src/core/types'
 import { computeBulbArrow } from '../../src/overlays/bulbArrowModel'
 import { MTF_DEFAULTS, aggregateMtf, computeBulbArrowMtf, mergeLive, htfUpTo, type MtfBar, type MtfLevel, type MtfResult, type MtfRow, type MtfSlot } from '../../src/overlays/bulbArrowMtfModel'
 import type { CanvasIndicatorContext } from './shankyCombo'
-import { candleSig, cornerXY, fmtPrice, makeMemo, type Rect } from './canvasPlot'
+import { candleSig, compactScale, cornerXY, fmtPrice, makeMemo, type Rect } from './canvasPlot'
 import { askNotificationPermissionOnce, fireSignalAlert } from './signalAlert'
 
 const D = MTF_DEFAULTS
@@ -395,12 +395,17 @@ function drawTable(g: CanvasRenderingContext2D, rect: Rect, rows: MtfRow[], pos:
   const rowH = 20
   const w = colW.reduce((a, b) => a + b, 0) + 3
   const h = grid.length * rowH + grid.length - 1
-  const [x0, y0] = cornerXY(rect, w, h, pos)
+  // drawn at full size, then scaled down on narrow (phone) charts so it does not cover the candles
+  const s = compactScale(rect)
+  const [x0, y0] = cornerXY(rect, w * s, h * s, pos)
+  g.save()
+  g.translate(x0, y0)
+  g.scale(s, s)
   g.textAlign = 'center'
   g.textBaseline = 'middle'
   grid.forEach((row, ri) => {
-    let x = x0
-    const y = y0 + ri * (rowH + 1)
+    let x = 0
+    const y = ri * (rowH + 1)
     row.forEach((cell, ci) => {
       g.fillStyle = cell.bg
       g.fillRect(x, y, colW[ci], rowH)
@@ -409,4 +414,5 @@ function drawTable(g: CanvasRenderingContext2D, rect: Rect, rows: MtfRow[], pos:
       x += colW[ci] + 1
     })
   })
+  g.restore()
 }

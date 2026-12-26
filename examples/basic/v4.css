@@ -1467,3 +1467,85 @@ body {
   margin: 2px 0 10px;
   max-width: 420px;
 }
+
+/* ---------------------------------------------------------------- phones (portrait) */
+/* The chart gets the whole width: the right-hand widget bar becomes a row of buttons under it, and the
+   indicator legend / corner tables shrink so the candles stay readable. Landscape phones (wider than
+   760px) keep the desktop layout. */
+@media (max-width: 760px) {
+  #tv-body {
+    flex-direction: column;
+    gap: 4px;
+    padding: 4px 4px 0;
+  }
+  #grid {
+    flex: 1 1 auto;
+    width: 100%;
+    min-height: 0;
+    border-radius: 10px;
+  }
+  #tv-widgetbar {
+    order: 9;
+    flex: 0 0 auto;
+    flex-direction: row;
+    align-self: stretch;
+    justify-content: space-around;
+    width: auto;
+    padding: 2px 6px;
+    border-radius: 10px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  #tv-widgetbar::-webkit-scrollbar {
+    display: none;
+  }
+  #tv-widgetbar > hr,
+  #tv-widgetbar > .wb-sep {
+    display: none;
+  }
+  .tool-legend {
+    font-size: 10.5px;
+    max-width: calc(100% - 80px);
+  }
+  .tool-legend-row {
+    min-height: 17px;
+    gap: 4px;
+    padding: 0 4px;
+  }
+  .tool-legend-row .tl-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 52vw;
+  }
+  .pane-head {
+    font-size: 11px;
+  }
+  #tv-footer {
+    height: 34px;
+  }
+}
+
+/* phones: the Options tab's contract bar and premium scenarios swipe sideways instead of overlapping */
+@media (max-width: 760px) {
+  .opt-chart-bar,
+  .ps-results {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .opt-chart-bar::-webkit-scrollbar,
+  .ps-results::-webkit-scrollbar {
+    display: none;
+  }
+  .opt-chart-bar > *,
+  .ps-results > * {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  .opt-chart-bar .opt-sub {
+    display: none;
+  }
+  .ps-topline {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+}

@@ -382,3 +382,50 @@ input[type='checkbox'] { accent-color: var(--blue); width: 16px; height: 16px; p
 .scale-card.compact .scale-calc { grid-column: 1 / -1; }
 
 .closed-card { display: grid; gap: 4px; padding: 28px 30px; margin-top: 30px; }
+
+/* ---------- phones (portrait) ---------- */
+/* The left menu becomes a bottom tab bar, the chart toolbar is one swipeable row, and the chart's overlay cards
+   shrink so the candles stay readable. */
+@media (max-width: 760px) {
+  .shell { flex-direction: column; padding: 6px 6px 0; gap: 6px; }
+  .main { border-radius: 16px; padding-bottom: 70px; }
+  .sidebar {
+    position: fixed; left: 6px; right: 6px; bottom: 6px; z-index: 50; width: auto; height: 58px;
+    flex-direction: row; align-items: center; justify-content: space-around; padding: 4px 6px; border-radius: 18px;
+    animation: none;
+  }
+  .sidebar .brand, .sidebar .nav-group, .sidebar .foot { display: none; }
+  .sidebar > div:not(.brand):not(.foot) { display: contents; }
+  .nav-item { justify-content: center; padding: 10px 14px; }
+  .nav-item:hover { transform: none; }
+  .nav-item.active::before { left: 22%; right: 22%; top: auto; bottom: -4px; width: auto; height: 3px; }
+  .page { padding: 10px 2px 24px; }
+  .topbar { padding: 0 0 4px; }
+  .topbar-inner { gap: 8px; padding: 6px; border-radius: 16px; overflow-x: auto; scrollbar-width: none; }
+  .topbar-inner::-webkit-scrollbar { display: none; }
+  .topbar-inner > * { flex-shrink: 0; }
+  .pill { padding: 7px 12px; font-size: 13px; }
+  .status { padding: 6px 10px; font-size: 12px; white-space: nowrap; }
+  .card { padding: 16px; }
+  .g-1-2 { grid-template-columns: 1fr; }
+  .dash-head { flex-direction: column; align-items: flex-start; gap: 10px; }
+
+  /* chart page */
+  .chart-shell { border-radius: 16px; }
+  .chart-toolbar { flex-wrap: nowrap; gap: 8px; padding: 8px; overflow-x: auto; scrollbar-width: none; }
+  .chart-toolbar::-webkit-scrollbar { display: none; }
+  .chart-toolbar > * { flex-shrink: 0; }
+  .chart-toolbar > .muted { display: none; }
+  .chart-toolbar .pill { padding: 5px 10px !important; font-size: 12px !important; white-space: nowrap; }
+  .chart-body { flex-direction: column; height: calc(100dvh - 230px); min-height: 380px; }
+  .dock { width: 100%; height: 45%; border-left: 0; border-top: 1px solid var(--line); }
+  .legend { left: 8px; top: 6px; font-size: 11px; line-height: 1.5; }
+  .rtr { display: none; } /* the legend's Room to Run line says the same in one line */
+  .badge { right: 64px; padding: 3px 9px; font-size: 11px; }
+  .badge[style*='top'] { top: 96px !important; }
+  .dayopen-strip { gap: 6px 14px; padding: 8px 10px; }
+  .dayopen-strip b { font-size: 14px; }
+  .dayopen-strip em { display: none; }
+  .bot-alerts { left: 8px; bottom: 34px; max-width: calc(100% - 80px); }
+  .bot-alert { font-size: 10.5px; padding: 3px 8px; }
+}
