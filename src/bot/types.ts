@@ -25,7 +25,7 @@ export const SYMBOL_INFO: Record<BotSymbol, SymbolInfo> = {
   ETHUSD: { name: 'ETH', long: 'Ether (ETH/USD)', decimals: 2, rowSize: 0.5 },
 }
 
-export type AlertKind = 'indibot' | 'eagle' | 'footprint' | 'block' | 'bulbmtf' | 'rzarrow'
+export type AlertKind = 'indibot' | 'eagle' | 'footprint' | 'block' | 'bulbmtf' | 'rzarrow' | 'bigtrades'
 
 /** Colour roles; the renderer maps them to the palette. */
 export type Tone = 'long' | 'short' | 'entry' | 'stop' | 'target' | 'neutral' | 'info'
@@ -154,6 +154,11 @@ export interface BotConfig {
   rzArrow: { symbols: BotSymbol[]; setups: { htfs: string[]; tf: string; exitTf: string; rearm: boolean }[] } | null
   /** Lower-timeframe RZ + arrow + candle-close confirmation (50% out on the opposite bulb, rest on the opposite RZ + arrow or the stop), with a CPR filter. null = off. */
   rzConfirm: { setups: { symbol: BotSymbol; tf: '5m' | '15m'; cpr: 'none' | 'daily' | 'weekly' | 'either' }[] } | null
+  /**
+   * Big trades on candle close, read from the recorder's tape files (TAPE_DIR): one text message per candle of each
+   * timeframe that had a cumulative big-trade cluster of at least `minVolume` (base units: oz for gold). null = off.
+   */
+  bigTrades: { symbols: BotSymbol[]; tfs: string[]; minVolume: number } | null
 }
 
 export const DEFAULT_CONFIG: BotConfig = {
@@ -173,6 +178,7 @@ export const DEFAULT_CONFIG: BotConfig = {
   bulbMtf: null,
   rzArrow: null,
   rzConfirm: null,
+  bigTrades: null,
 }
 
 /** Seconds per timeframe string the bot accepts. */

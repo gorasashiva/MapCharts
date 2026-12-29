@@ -117,6 +117,20 @@ export function parseConfig(input: unknown): BotConfig {
       c.rzConfirm = { setups }
     } else throw new Error('rzConfirm must be null or {"setups": [{"symbol": "BTCUSD", "tf": "5m", "cpr": "weekly"}]}')
   }
+  if (input.bigTrades !== undefined) {
+    if (input.bigTrades === null) c.bigTrades = null
+    else if (isObj(input.bigTrades)) {
+      const syms = input.bigTrades.symbols ?? ['XAUTUSD']
+      if (!Array.isArray(syms) || !syms.length) throw new Error('bigTrades: symbols must be a non-empty list')
+      for (const s of syms) if (!BOT_SYMBOLS.includes(s as BotSymbol)) throw new Error(`bigTrades: "${String(s)}" is not one of ${BOT_SYMBOLS.join(', ')}`)
+      const tfs = input.bigTrades.tfs ?? ['1m', '3m', '5m']
+      if (!Array.isArray(tfs) || !tfs.length) throw new Error('bigTrades: tfs must be a non-empty list')
+      for (const t of tfs) if (!BIG_TFS.includes(t as string)) throw new Error(`bigTrades: timeframe "${String(t)}" is not one of ${BIG_TFS.join(', ')}`)
+      const minVolume = Number(input.bigTrades.minVolume ?? 100)
+      if (!(minVolume > 0)) throw new Error('bigTrades: minVolume must be a number above 0')
+      c.bigTrades = { symbols: [...new Set(syms as BotSymbol[])], tfs: [...new Set(tfs as string[])].sort((x, y) => TF_SECONDS[x] - TF_SECONDS[y]), minVolume }
+    } else throw new Error('bigTrades must be null or {"symbols": ["XAUTUSD"], "tfs": ["1m", "3m", "5m"], "minVolume": 100}')
+  }
   if (input.rzArrow !== undefined) {
     if (input.rzArrow === null) c.rzArrow = null
     else if (isObj(input.rzArrow)) {
@@ -145,6 +159,8 @@ export function parseConfig(input: unknown): BotConfig {
   return c
 }
 
+/** Candle timeframes the big-trade alerts can report on. */
+const BIG_TFS = ['1m', '3m', '5m', '15m']
 /** Timeframes the feed has native candles for, usable by the RZ + arrow alerts. */
 const RZ_TFS = ['15m', '30m', '1h', '2h', '4h']
 /** RZ timeframes: 3H is built from 1H candles (the feed has none). */
@@ -159,5 +175,5 @@ const RZ_SEC: Record<string, number> = { ...TF_SECONDS, '3h': 10800 }
 
 /** Number of watchers a config will run (symbols × watcher entries), for the start-up message. */
 export function countWatchers(c: BotConfig): number {
-  return c.symbols.length * (c.eagle.length + c.indibot.length + c.footprint.length + (c.blocks ? 1 : 0)) + (c.bulbMtf ? c.bulbMtf.symbols.length : 0) + (c.rzArrow ? c.rzArrow.symbols.length : 0) + (c.rzConfirm ? c.rzConfirm.setups.length : 0)
+  return c.symbols.length * (c.eagle.length + c.indibot.length + c.footprint.length + (c.blocks ? 1 : 0)) + (c.bulbMtf ? c.bulbMtf.symbols.length : 0) + (c.rzArrow ? c.rzArrow.symbols.length : 0) + (c.rzConfirm ? c.rzConfirm.setups.length : 0) + (c.bigTrades ? c.bigTrades.symbols.length * c.bigTrades.tfs.length : 0)
 }

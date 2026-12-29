@@ -77,6 +77,7 @@ const FOOTER: Record<Alert['kind'], string> = {
   block: 'Shaded box = the 1H/4H block: where the 1H and 4H highs (or lows) lined up · dashed lines = the two aligned levels · fainter box = the other side',
   rzarrow: 'Bulb and arrow MTF · Reversal Zone + arrow trade',
   bulbmtf: 'Bulb and arrow MTF · lines = each timeframe\'s bulb / Reversal Zone price (4H, 3H, 2H, 1H), as on the chart indicator',
+  bigtrades: 'Big trades (cumulative), as on the chart indicator',
 }
 
 export interface DrawMeta {

@@ -24,14 +24,15 @@
 // Options: --config <file>  --state <file>  --tape-dir <dir> (override TAPE_DIR, e.g. an exported tape on a laptop)
 //
 // The token is never printed; every error message is scrubbed before it is logged.
-import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { closeSync, createReadStream, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
-import { createGunzip } from 'node:zlib'
+import { createGunzip, gunzipSync } from 'node:zlib'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
 import { blockAlerts, bulbMtfAlerts, closedOnly, rzArrowAlerts, rzArrowLiveStops, eagleAlerts, FpBuilder, footprintAlerts, indibotAlerts } from '../src/bot/detect.ts'
 import { rzConfirmAlerts, rzConfirmLiveStops } from '../src/bot/rzConfirmAlerts.ts'
+import { BigTradeTape, bigTradeAlerts, readyClose } from '../src/bot/bigTradeAlerts.ts'
 import { rzConfirmTrades } from '../src/overlays/rzConfirmModel.ts'
 import { aggregateMtf } from '../src/overlays/bulbArrowMtfModel.ts'
 import { drawScene, IMAGE_H, IMAGE_W } from '../src/bot/chartDraw.ts'
@@ -250,6 +251,8 @@ for (const symbol of config.bulbMtf?.symbols ?? []) watchers.push({ kind: 'bulbm
 for (const symbol of config.rzArrow?.symbols ?? []) watchers.push({ kind: 'rzarrow', symbol, tf: config.rzArrow.setups[0].tf, id: `rzarrow|${symbol}` })
 // Lower-timeframe RZ + arrow + candle-close confirmation with a CPR filter: evaluated after every close of its timeframe
 for (const s of config.rzConfirm?.setups ?? []) watchers.push({ kind: 'rzconfirm', symbol: s.symbol, tf: s.tf, cpr: s.cpr, id: `rzconfirm|${s.symbol}|${s.tf}` })
+// Big trades: the tape is read after every close of the smallest timeframe; each timeframe reports its own candles
+for (const symbol of config.bigTrades?.symbols ?? []) watchers.push({ kind: 'bigtrades', symbol, tf: config.bigTrades.tfs[0], id: `bigtrades|${symbol}` })
 
 const lastTrigger = new Map()
 /** RZ + arrow trades still open after each watcher's last run: their stops are checked on the live price. */
@@ -312,7 +315,96 @@ async function maybeSummary(now, shared) {
   }
 }
 
+// ---------------------------------------------------------------- big trades ------------------------------------
+/**
+ * Each symbol's tape is followed like `tail -f`: only the bytes added to `<TAPE_DIR>/<SYMBOL>/<YYYY-MM-DD>.ndjson`
+ * since the last read are parsed, so a minute's work is a few hundred lines. A finished day is read to its end
+ * (from the .gz once the recorder has compressed it). The recorder is never asked for anything.
+ */
+const bigTapes = new Map()
+/** After a long stop, report at most this far back. */
+const BIG_CATCHUP_MS = 30 * 60_000
+const DAY_MS = 86_400_000
+const utcDay = (ms) => new Date(ms).toISOString().slice(0, 10)
+
+function readTapeBytes(symbol, day, offset) {
+  const plain = path.join(TAPE_DIR, symbol, `${day}.ndjson`)
+  if (existsSync(plain)) {
+    const fd = openSync(plain, 'r')
+    try {
+      const size = fstatSync(fd).size
+      if (size <= offset) return { text: '', size: offset }
+      const buf = Buffer.alloc(size - offset)
+      readSync(fd, buf, 0, buf.length, offset)
+      return { text: buf.toString('utf8'), size }
+    } finally {
+      closeSync(fd)
+    }
+  }
+  if (existsSync(`${plain}.gz`)) {
+    const all = gunzipSync(readFileSync(`${plain}.gz`))
+    return { text: all.subarray(Math.min(offset, all.length)).toString('utf8'), size: all.length }
+  }
+  return null
+}
+
+async function runBigTrades(w, now) {
+  const bt = config.bigTrades
+  const ids = bt.tfs.map((tf) => `bigtrades|${w.symbol}|${tf}`)
+  const tfMs = (tf) => TF_SECONDS[tf] * 1000
+  let t = bigTapes.get(w.symbol)
+  if (!t) {
+    // where each timeframe left off (or, the first time, the last closed candle: no backlog)
+    const since = bt.tfs.map((tf, i) => {
+      const saved = getSince(state, ids[i])
+      const first = LOOKBACK_MS > 0 ? now - LOOKBACK_MS : Math.floor(now / tfMs(tf)) * tfMs(tf) - tfMs(tf)
+      const s = saved ?? first
+      return Math.max(s, Math.floor((now - Math.max(BIG_CATCHUP_MS, LOOKBACK_MS)) / tfMs(tf)) * tfMs(tf) - tfMs(tf))
+    })
+    bt.tfs.forEach((tf, i) => setSince(state, ids[i], since[i]))
+    // start reading at the beginning of the day of the earliest candle still to report
+    t = { tape: new BigTradeTape(bt.minVolume), day: utcDay(Math.min(...since)), offset: 0, rest: '' }
+    bigTapes.set(w.symbol, t)
+  }
+  // read everything new, finishing earlier days first
+  const today = utcDay(now)
+  for (;;) {
+    const r = readTapeBytes(w.symbol, t.day, t.offset)
+    if (r) {
+      const lines = (t.rest + r.text).split('\n')
+      t.rest = lines.pop() ?? ''
+      t.offset = r.size
+      for (const line of lines) {
+        if (!line) continue
+        let p
+        try {
+          p = JSON.parse(line)
+        } catch {
+          continue
+        }
+        if (p[0] / 1000 > now) break // --asof replays stop at their own clock
+        t.tape.push({ tUs: p[0], price: p[1], qty: p[2], side: p[3] > 0 ? 'buy' : 'sell' })
+      }
+    }
+    if (t.day >= today) break
+    t.day = utcDay(Date.parse(t.day) + DAY_MS)
+    t.offset = 0
+    t.rest = ''
+  }
+  t.tape.flush(now)
+  const alerts = []
+  bt.tfs.forEach((tf, i) => {
+    const since = getSince(state, ids[i])
+    const upTo = readyClose(tf, now, t.tape.openSince)
+    alerts.push(...bigTradeAlerts(w.symbol, tf, t.tape.clusters, bt.minVolume, since, upTo))
+    setSince(state, ids[i], Math.max(since, upTo - tfMs(tf)))
+  })
+  t.tape.prune(Math.min(...bt.tfs.map((tf, i) => getSince(state, ids[i]) + tfMs(tf))))
+  return alerts
+}
+
 async function runWatcher(w, now, shared) {
+  if (w.kind === 'bigtrades') return runBigTrades(w, now)
   let alerts = []
   let barTime // newest bar time handled by this run
   if (w.kind === 'rzconfirm') {
@@ -472,7 +564,7 @@ async function main() {
   }
   log(`bot starting: ${config.symbols.join(', ')} · ${watchers.length} watchers${DRY ? ' · DRY RUN (nothing is sent)' : ''}${ASOF ? ` · as of ${ASOF}` : ''}`)
   if (!DRY && !hasSent(state, '__online__')) {
-    const kinds = [config.indibot.length && 'SUPER INDIBOT', config.eagle.length && 'Eagle Scalping', config.footprint.length && 'Volume Footprint', config.blocks && '1H/4H blocks', config.bulbMtf && 'Bulb MTF 4-TF alignment', config.rzArrow && `Bulb and arrow RZ trades (${config.rzArrow.setups.map((u) => `${u.htfs.join('/')} RZ → ${u.tf} arrow`).join(', ')})`].filter(Boolean)
+    const kinds = [config.indibot.length && 'SUPER INDIBOT', config.eagle.length && 'Eagle Scalping', config.footprint.length && 'Volume Footprint', config.blocks && '1H/4H blocks', config.bulbMtf && 'Bulb MTF 4-TF alignment', config.rzArrow && `Bulb and arrow RZ trades (${config.rzArrow.setups.map((u) => `${u.htfs.join('/')} RZ → ${u.tf} arrow`).join(', ')})`, config.bigTrades && `Big trades ≥${config.bigTrades.minVolume} (${config.bigTrades.tfs.join('/')})`].filter(Boolean)
     const r = await sendMessage(creds, captionOnline(config.symbols, countWatchers(config), kinds))
     if (r.ok) {
       markSent(state, '__online__', Date.now())
