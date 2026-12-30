@@ -1674,6 +1674,24 @@ function openFootprintSettings(p: ChartPane): void {
   modalCheckField(modal, 'Alert sound', o.sigSound, (v) => set({ sigSound: v }))
   modalCheckField(modal, 'Draw a long/short position for each new signal', o.sigAutoDraw, (v) => set({ sigAutoDraw: v }))
 
+  modal.appendChild(el('div', { class: 'modal-head' }, 'Order blocks'))
+  const obNote = el(
+    'p',
+    {},
+    'Zones from one footprint candle (exact-trade bars only). POC = heaviest row; HVA = heavy rows around the POC; LVA = thin rows. Type 1: naked POC + HVA. Type 2: close far from the POC (≥ the rows below), naked POC, HVA optional. Type 3: HVA + an LVA between the POC and the close — price is expected to come back and test the POC (amber dashed line). Green = demand (closed above the POC), red = supply. A block ends when its POC is traded (Type 1 / 2) or a candle closes beyond it. Replay on 20 days of gold 5m tape: only Type 3 beat plain POC zones (64% reached 1R vs 42%, 45 blocks), so Types 1 and 2 start off.',
+  )
+  obNote.style.cssText = 'font-size:11.5px;color:var(--muted);line-height:1.5;margin:0 0 4px;'
+  modal.appendChild(obNote)
+  modalCheckField(modal, 'Show order blocks', o.obShow, (v) => set({ obShow: v }))
+  modalCheckField(modal, 'Type 1 — naked POC + HVA', o.obType1, (v) => set({ obType1: v }))
+  modalCheckField(modal, 'Type 2 — close far from POC, naked POC', o.obType2, (v) => set({ obType2: v }))
+  modalCheckField(modal, 'Type 3 — LVA against POC + HVA, POC to be tested', o.obType3, (v) => set({ obType3: v }))
+  modalNumField(modal, 'Type 2: close at least (rows from POC)', o.obFarRows, 1, 50, 1, (v) => set({ obFarRows: v }))
+  modalNumField(modal, 'HVA row: at least % of POC volume', o.obHvaPct, 10, 100, 5, (v) => set({ obHvaPct: v }))
+  modalNumField(modal, 'HVA: at least rows (POC included)', o.obHvaRows, 1, 20, 1, (v) => set({ obHvaRows: v }))
+  modalNumField(modal, 'LVA row: at most % of POC volume', o.obLvaPct, 1, 90, 1, (v) => set({ obLvaPct: v }))
+  modalCheckField(modal, 'Also show tested / broken blocks (faded)', o.obShowSpent, (v) => set({ obShowSpent: v }))
+
   modal.appendChild(el('div', { class: 'modal-head' }, 'GEX Sabers confluence'))
   const gexNote = el(
     'p',

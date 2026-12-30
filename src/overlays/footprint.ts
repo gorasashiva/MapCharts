@@ -36,7 +36,8 @@ import { lazyCanvas } from './lazyCanvas'
 import { chartInset } from './chartInset'
 import { FootprintSignalsLayer, type FpSignalEvent } from './footprintSignalsLayer'
 import { publishFootprintBars } from './footprintBarStore'
-import { FP_SIGNAL_DEFAULTS, type FpGexLevel, type FpSignalOptions } from './footprintSignalsModel'
+import { FP_SIGNAL_DEFAULTS, type FpBar, type FpGexLevel, type FpSignalOptions } from './footprintSignalsModel'
+import { computeFootprintObs, FP_OB_DEFAULTS, type FpOrderBlock } from './footprintObModel'
 
 /** 'profile' draws each bar as its own volume-at-price histogram instead of number cells. */
 export type FootprintMode = 'bidask' | 'delta' | 'volume' | 'profile'
@@ -75,6 +76,20 @@ export interface FootprintOptions {
   sigSound: boolean
   /** Add a long/short position drawing for each new live signal. */
   sigAutoDraw: boolean
+  /** Footprint order blocks (footprintObModel.ts): plot Type 1 / 2 / 3 zones from exact-trade bars. */
+  obShow: boolean
+  obType1: boolean
+  obType2: boolean
+  obType3: boolean
+  /** HVA row: at least this % of the POC's volume. */
+  obHvaPct: number
+  obHvaRows: number
+  /** LVA row: at most this % of the POC's volume. */
+  obLvaPct: number
+  /** Type 2: close at least this many rows (boxes) from the POC. */
+  obFarRows: number
+  /** Also draw blocks whose POC has been tested or that broke (faded, ending where it happened). */
+  obShowSpent: boolean
   /** GEX Sabers confluence: 0 off, 1 tag signals at a GEX level, 2 only those (alerts / drawings / live). */
   sigGex: number
   /** "At a GEX level": the signal's extreme within this many average bar ranges. */
@@ -108,6 +123,15 @@ export const FOOTPRINT_DEFAULTS: FootprintOptions = {
   sigAutoDraw: false,
   sigGex: 1,
   sigGexNear: 0.5,
+  obShow: true,
+  obType1: false, // replay: no better than random POC zones
+  obType2: false, // replay: no better than random POC zones
+  obType3: FP_OB_DEFAULTS.type3,
+  obHvaPct: FP_OB_DEFAULTS.hvaPct * 100,
+  obHvaRows: FP_OB_DEFAULTS.hvaRows,
+  obLvaPct: FP_OB_DEFAULTS.lvaPct * 100,
+  obFarRows: FP_OB_DEFAULTS.farRows,
+  obShowSpent: false,
 }
 
 /** The signal model's options from the footprint's. */
@@ -297,6 +321,7 @@ export default class FootprintOverlay {
   private loadGen = 0
   private barMsCache = 60_000
   private readonly signals = new FootprintSignalsLayer()
+  private obCache: { key: string; obs: FpOrderBlock[]; times: number[] } = { key: '', obs: [], times: [] }
   /** New footprint signals and exits (alerts, drawings) — set by the chart pane. */
   onSignal?: (e: FpSignalEvent, opts: FootprintOptions) => void
   private sigTimer = 0
@@ -562,6 +587,75 @@ export default class FootprintOverlay {
     }
   }
 
+  /** Order blocks over the closed exact-trade bars, recomputed when the bars, trades or settings change. */
+  private updateOrderBlocks(c: Candle[]): { obs: FpOrderBlock[]; times: number[] } {
+    const o = this.opts
+    const now = Date.now()
+    const closedN = c.length && c[c.length - 1].time + this.barMsCache <= now ? c.length : c.length - 1
+    const key = `${this.builtFor}|${closedN}|${c[closedN - 1]?.time}|${this.trades.length}|${o.obType1}${o.obType2}${o.obType3}|${o.obHvaPct}|${o.obHvaRows}|${o.obLvaPct}|${o.obFarRows}`
+    if (key === this.obCache.key) return this.obCache
+    // only bars built from exact trades: an estimated footprint has no real POC
+    const bars: FpBar[] = []
+    const times: number[] = []
+    for (let i = 0; i < closedN; i++) {
+      const k = c[i]
+      const rows = this.bars.get(k.time)
+      if (!rows || !rows.size || !this.isExact(k.time, k.time + this.barMsCache)) continue
+      bars.push({ time: k.time, open: k.open, high: k.high, low: k.low, close: k.close, rows })
+      times.push(k.time)
+    }
+    const obs = computeFootprintObs(bars, this.rowSize, {
+      type1: o.obType1,
+      type2: o.obType2,
+      type3: o.obType3,
+      hvaPct: o.obHvaPct / 100,
+      hvaRows: o.obHvaRows,
+      lvaPct: o.obLvaPct / 100,
+      farRows: o.obFarRows,
+    })
+    this.obCache = { key, obs, times }
+    return this.obCache
+  }
+
+  private drawOrderBlocks(c: Candle[], conv: { timeToX(t: number): number; priceToY(p: number): number }, rect: { x: number; y: number; width: number; height: number }, spacing: number): void {
+    if (this.liveFrom === Infinity || !this.builtFor || c.length < 3) return
+    const { obs, times } = this.updateOrderBlocks(c)
+    const ctx = this.ctx
+    const right = rect.x + rect.width
+    ctx.font = "700 9.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+    ctx.textBaseline = 'top'
+    ctx.textAlign = 'left'
+    for (const ob of obs) {
+      const spent = ob.state !== 'active'
+      if (spent && !this.opts.obShowSpent) continue
+      const x0 = conv.timeToX(ob.time) - spacing * 0.35
+      const endIdx = ob.state === 'broken' ? ob.breakIndex : ob.state === 'tested' && !ob.types.includes(3) ? ob.testIndex : null
+      const x1 = endIdx !== null && times[endIdx] !== undefined ? conv.timeToX(times[endIdx]) : right
+      if (x1 < rect.x || x0 > right) continue
+      const yT = conv.priceToY(ob.top)
+      const yB = conv.priceToY(ob.bottom)
+      const bull = ob.side > 0
+      const a = spent ? 0.07 : 0.16
+      ctx.fillStyle = bull ? `rgba(8,153,129,${a})` : `rgba(242,54,69,${a})`
+      ctx.fillRect(x0, Math.min(yT, yB), Math.max(1, x1 - x0), Math.max(2, Math.abs(yB - yT)))
+      ctx.strokeStyle = bull ? `rgba(8,153,129,${spent ? 0.35 : 0.8})` : `rgba(242,54,69,${spent ? 0.35 : 0.8})`
+      ctx.lineWidth = 1
+      ctx.strokeRect(x0 + 0.5, Math.min(yT, yB) + 0.5, Math.max(1, x1 - x0) - 1, Math.max(2, Math.abs(yB - yT)) - 1)
+      // POC row: amber dashed line through the zone (the level Type 3 waits to be tested)
+      const yP = conv.priceToY((ob.pocLo + ob.pocHi) / 2)
+      ctx.strokeStyle = spent ? 'rgba(255,183,77,0.35)' : 'rgba(255,183,77,0.9)'
+      ctx.setLineDash([4, 3])
+      ctx.beginPath()
+      ctx.moveTo(x0, yP)
+      ctx.lineTo(x1, yP)
+      ctx.stroke()
+      ctx.setLineDash([])
+      const label = `OB ${ob.types.map((t) => `T${t}`).join('+')}${ob.state === 'tested' ? ' · tested' : ob.state === 'broken' ? ' · broken' : ''}`
+      ctx.fillStyle = bull ? (spent ? 'rgba(8,153,129,0.6)' : '#26a69a') : spent ? 'rgba(242,54,69,0.6)' : '#ef5350'
+      ctx.fillText(label, Math.max(x0 + 2, rect.x + 2), Math.min(yT, yB) - 11)
+    }
+  }
+
   /** Read new signals / exits and hand them to onSignal (also on a timer: frames stop in a background tab). */
   private pollSignals(): void {
     const c0 = this.getCandles()
@@ -674,6 +768,7 @@ export default class FootprintOverlay {
     ctx.fillText(`Footprint · row ${fmt(rs)} · ${src}`, left, rect.y + rect.height - 10)
     if (this.opts.divergenceCandles) this.drawDivergenceCandles(c, conv, rect, spacing)
     if (this.opts.breakLabels) this.drawBreakLabels(c, conv, rect, spacing)
+    if (this.opts.obShow) this.drawOrderBlocks(c, conv, rect, spacing)
     const signals = (): void => {
       if (!this.opts.signals || this.liveFrom === Infinity) return
       this.pollSignals()
