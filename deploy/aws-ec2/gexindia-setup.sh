@@ -26,8 +26,11 @@ if [[ ! -x "$repo/gexindia/.venv/bin/python" ]]; then python3 -m venv "$repo/gex
 echo "== service"
 sudo install -d -o "$user" -g "$user" -m 0750 /var/lib/candl/gexindia
 sed -e "s#CANDL_USER#$user#g" -e "s#CANDL_REPO#$repo#g" "$script_dir/candl-gexindia.service" | sudo tee /etc/systemd/system/candl-gexindia.service >/dev/null
+sudo install -m 0644 "$script_dir/candl-gexindia-restart.service" /etc/systemd/system/candl-gexindia-restart.service
+sudo install -m 0644 "$script_dir/candl-gexindia-restart.timer" /etc/systemd/system/candl-gexindia-restart.timer
 sudo systemctl daemon-reload
 sudo systemctl enable candl-gexindia >/dev/null
+sudo systemctl enable --now candl-gexindia-restart.timer >/dev/null
 sudo systemctl restart candl-gexindia
 
 echo "== nginx"

@@ -1,7 +1,9 @@
 """Delta Exchange India public market data: the option chain of every underlying that lists options.
 
-No account or API key. One /v2/tickers call returns every option contract with open interest, mark IV and
-exchange-published gamma, so the whole board for every coin comes from a single cached request.
+No account or API key. /v2/tickers returns option contracts with open interest, mark IV and exchange-published
+gamma. A live board asks only for its own coin and expiry (~50-150 KB); the full list of every contract (~1.2 MB,
+~50k JSON objects) is fetched only every INDEX_TTL to know which coins / expiries / strikes exist. Parsing the full
+list every few seconds made the process grow ~3 MB/min until it was OOM-killed.
 """
 from __future__ import annotations
 
@@ -13,7 +15,8 @@ from datetime import date, datetime, timedelta, timezone
 import httpx
 
 BASE_URL = "https://api.india.delta.exchange"
-TICKER_TTL = 3.0  # seconds a tickers snapshot is reused
+TICKER_TTL = 3.0  # seconds a (coin, expiry) chain is reused
+INDEX_TTL = 300.0  # seconds the coin / expiry / strike index is reused
 PRODUCT_TTL = 3600.0
 OPTION_RE = re.compile(r"^([CP])-([A-Z0-9]+)-(\d+(?:\.\d+)?)-(\d{2})(\d{2})(\d{2})$")
 DEFAULT_SETTLE_HOUR_UTC = {"XAUT": 16}  # Delta settles BTC/ETH at 12:00 UTC and Tether Gold at 16:00 UTC
@@ -40,8 +43,10 @@ class DeltaClient:
     def __init__(self):
         self._http = httpx.AsyncClient(base_url=BASE_URL, timeout=20, headers={"User-Agent": "gex-board"})
         self._lock = asyncio.Lock()
-        self._chain: dict | None = None
+        self._chain: dict | None = None  # index: {base: {"spot": float, "expiries": {iso: set(strikes)}}}
         self._chain_at = 0.0
+        self._chains: dict[tuple[str, str], tuple[float, float, list[dict]]] = {}  # (base, iso) -> (at, spot, rows)
+        self._chain_locks: dict[tuple[str, str], asyncio.Lock] = {}
         self._settle: dict[str, datetime] = {}  # "BTC|2026-12-08" -> settlement instant (UTC)
         self._settle_at = 0.0
 
@@ -69,9 +74,9 @@ class DeltaClient:
 
     # ---- chains ----
     async def _load(self) -> dict:
-        """{base: {"spot": float, "expiries": {iso: {strike: {"ce": ticker, "pe": ticker}}}}} for every underlying."""
+        """{base: {"spot": float, "expiries": {iso: set(strikes)}}} for every underlying (refreshed every INDEX_TTL)."""
         async with self._lock:
-            if self._chain is not None and time.monotonic() - self._chain_at < TICKER_TTL:
+            if self._chain is not None and time.monotonic() - self._chain_at < INDEX_TTL:
                 return self._chain
             rows = await self._get("/v2/tickers", {"contract_types": "call_options,put_options"})
             out: dict = {}
@@ -85,7 +90,8 @@ class DeltaClient:
                 spot = _f((t.get("greeks") or {}).get("spot")) or _f(t.get("spot_price"))
                 if spot > 0:
                     a["spot"] = spot
-                a["expiries"].setdefault(iso, {}).setdefault(float(strike), {})["ce" if cp == "C" else "pe"] = t
+                a["expiries"].setdefault(iso, set()).add(float(strike))
+            del rows
             self._chain, self._chain_at = out, time.monotonic()
             return out
 
@@ -121,14 +127,46 @@ class DeltaClient:
         }
 
     async def option_chain(self, base: str, expiry: str) -> tuple[float, list[dict]]:
-        a = (await self._load()).get(base)
-        ex = a["expiries"].get(expiry) if a else None
-        if not ex:
-            raise KeyError(f"No {base} options expiring {expiry}")
-        spot = a["spot"]
-        rows = [{"strike": k, "ce": self._side(v.get("ce"), spot), "pe": self._side(v.get("pe"), spot)}
-                for k, v in sorted(ex.items())]
-        return spot, rows
+        """One coin's chain for one expiry, straight from /v2/tickers filtered to it (cached TICKER_TTL)."""
+        key = (base, expiry)
+        hit = self._chains.get(key)
+        if hit and time.monotonic() - hit[0] < TICKER_TTL:
+            return hit[1], hit[2]
+        async with self._chain_locks.setdefault(key, asyncio.Lock()):
+            hit = self._chains.get(key)
+            if hit and time.monotonic() - hit[0] < TICKER_TTL:
+                return hit[1], hit[2]
+            d = date.fromisoformat(expiry)
+            tickers = await self._get("/v2/tickers", {
+                "contract_types": "call_options,put_options",
+                "underlying_asset_symbols": base,
+                "expiry_date": d.strftime("%d-%m-%Y"),
+            })
+            spot = 0.0
+            by_strike: dict[float, dict] = {}
+            for t in tickers or []:
+                m = OPTION_RE.match(t.get("symbol", ""))
+                if not m or m.group(2) != base:
+                    continue
+                if date(2000 + int(m.group(6)), int(m.group(5)), int(m.group(4))) != d:
+                    continue
+                s = _f((t.get("greeks") or {}).get("spot")) or _f(t.get("spot_price"))
+                if s > 0:
+                    spot = s
+                by_strike.setdefault(float(m.group(3)), {})["ce" if m.group(1) == "C" else "pe"] = t
+            if not by_strike:
+                raise KeyError(f"No {base} options expiring {expiry}")
+            if spot <= 0:
+                spot = ((self._chain or {}).get(base) or {}).get("spot", 0.0)
+            rows = [{"strike": k, "ce": self._side(v.get("ce"), spot), "pe": self._side(v.get("pe"), spot)}
+                    for k, v in sorted(by_strike.items())]
+            del tickers, by_strike
+            self._chains[key] = (time.monotonic(), spot, rows)
+            # drop chains of expiries nobody asked for in a while (settled ones)
+            for k in [k for k, v in self._chains.items() if time.monotonic() - v[0] > 3600]:
+                self._chains.pop(k, None)
+                self._chain_locks.pop(k, None)
+            return spot, rows
 
     # ---- settlement ----
     async def settlement(self, base: str, expiry: str) -> datetime:

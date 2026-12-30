@@ -1,0 +1,7 @@
+# Weekly fresh start for the GEX tab backend (candl-gexindia-restart.timer). Installed by gexindia-setup.sh.
+[Unit]
+Description=Restart the Candl GEX tab backend (weekly)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl restart candl-gexindia.service
