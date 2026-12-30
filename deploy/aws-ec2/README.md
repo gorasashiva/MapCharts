@@ -26,6 +26,7 @@ above with room to spare (~19 GB at steady state).
 |---|---|---|
 | `setup.sh` | instance, `sudo`, once (safe to re-run) | Node 24, Nginx, the three recorder services, then `install-site.sh` and `status.sh` |
 | `install-site.sh` | instance | `npm ci` (only when `package-lock.json` changed), build, swap the new bundle into `/var/www/candl` |
+| `swap-setup.sh` | instance, once (safe to re-run) | 2 GB swap file + `vm.swappiness=10`, so a memory spike swaps cold pages instead of killing a service |
 | `update.sh` | instance | `git pull`, `install-site.sh`, then restart recorders / re-run setup only if their code or config changed |
 | `status.sh` | instance | services, recorder status, disk, site check and its public address |
 | `set-password.sh` | instance, `sudo`, optional | username/password in front of the site (`--off` removes it) |
