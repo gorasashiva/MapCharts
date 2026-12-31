@@ -2934,6 +2934,73 @@ function saveLayoutAs(name: string): void {
   setCurrentLayout(name)
 }
 
+/** The workspace with the same grid and each chart's symbol / timeframe / chart type, but no indicators, drawings or power tools. */
+function blankLayout(): SavedLayout {
+  const s = snapshot()
+  return {
+    ...s,
+    panes: s.panes.map((p) => ({
+      symbol: p.symbol,
+      interval: p.interval,
+      chartType: p.chartType,
+      indicators: [],
+      drawings: [],
+      drawingsBySymbol: {},
+      tradeRain: false,
+      buySellPoll: false,
+    })),
+  }
+}
+
+/** True when the charts on screen hold work that is in no saved layout (so starting blank would drop it). */
+function hasUnsavedWork(): boolean {
+  if (currentLayoutName !== null && currentLayoutName in loadSaved()) return false
+  return panes.some((p) => p.state.indicators.length > 0 || p.state.drawings.length > 0 || Object.values(p.state.drawingsBySymbol ?? {}).some((d) => d.length > 0))
+}
+
+function uniqueLayoutName(base: string): string {
+  const m = loadSaved()
+  let k = 1
+  while (`${base} ${k}` in m) k++
+  return `${base} ${k}`
+}
+
+/** New layout from blank charts, saved under a name and selected — rename / save / delete work on it like any other. */
+function newBlankLayout(): void {
+  const entered = prompt('Name for the new blank layout', uniqueLayoutName('Layout'))
+  if (entered === null) return
+  const name = entered.trim()
+  if (!name) return
+  if (name in loadSaved() && !confirm(`A layout named “${name}” already exists. Replace it with a blank one?`)) return
+  if (hasUnsavedWork() && !confirm('The charts on screen are not saved in a layout. Start a blank layout anyway? (Cancel, then Save, to keep them.)')) return
+  const blank = blankLayout()
+  const m = loadSaved()
+  m[name] = blank
+  persistSaved(m)
+  applySaved(blank)
+  setCurrentLayout(name)
+  flashToast(`New layout “${name}”.`)
+}
+
+/** Rename saved layout `from`, keeping its place in the list. */
+function renameLayout(from: string): void {
+  const entered = prompt(`Rename layout “${from}” to`, from)
+  if (entered === null) return
+  const to = entered.trim()
+  if (!to || to === from) return
+  const m = loadSaved()
+  if (!(from in m)) return
+  if (to in m && !confirm(`A layout named “${to}” already exists. Overwrite it?`)) return
+  const out: Record<string, SavedLayout> = {}
+  for (const [k, v] of Object.entries(m)) {
+    if (k === to) continue
+    out[k === from ? to : k] = v
+  }
+  persistSaved(out)
+  if (currentLayoutName === from || currentLayoutName === to) setCurrentLayout(currentLayoutName === from ? to : null)
+  flashToast(`Renamed to “${to}”.`)
+}
+
 function refreshSavedMenu(): void {
   if (!savedMenu) return
   savedMenu.innerHTML = ''
@@ -2979,6 +3046,17 @@ function refreshSavedMenu(): void {
   saveRow.append(input, saveBtn)
   savedMenu.appendChild(saveRow)
 
+  // Start a new layout from blank charts
+  const newRow = el('div', { class: 'save-row' })
+  const newBtn = el('button', { class: 'btn new-blank', title: 'New layout: same charts and symbols, no indicators, drawings or power tools' }, '＋ New blank layout')
+  newBtn.addEventListener('click', (e) => {
+    e.stopPropagation()
+    closeAllPopovers()
+    newBlankLayout()
+  })
+  newRow.append(newBtn)
+  savedMenu.appendChild(newRow)
+
   savedMenu.appendChild(el('div', { class: 'menu-head' }, names.length ? 'Saved layouts' : 'No saved layouts yet'))
   for (const name of names) {
     const on = name === current
@@ -2990,6 +3068,12 @@ function refreshSavedMenu(): void {
       applySaved(loadSaved()[name] ?? m[name])
       setCurrentLayout(name)
     })
+    const ren = el('button', { class: 'mi-icon', title: 'Rename' }, ICONS.pencil)
+    ren.addEventListener('click', (e) => {
+      e.stopPropagation()
+      renameLayout(name)
+      refreshSavedMenu()
+    })
     const del = el('button', { class: 'mi-icon', title: 'Delete' }, ICONS.trash)
     del.addEventListener('click', (e) => {
       e.stopPropagation()
@@ -3000,7 +3084,7 @@ function refreshSavedMenu(): void {
       if (name === currentLayoutName) setCurrentLayout(null)
       refreshSavedMenu()
     })
-    row.append(check, load, del)
+    row.append(check, load, ren, del)
     savedMenu.appendChild(row)
   }
 }

@@ -53,6 +53,7 @@ export const ICONS = {
   smart: F('<path d="M12 3l1.9 5.4L19 10l-5.1 1.6L12 17l-1.9-5.4L5 10l5.1-1.6z"/>'),
   magnet: L('<path d="M7 4v7a5 5 0 0010 0V4M7 4H4M17 4h3M7 8H4M17 8h3"/>'),
   trash: L('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>'),
+  pencil: L('<path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/>'),
   reset: L('<path d="M4 4v6h6M20 20v-6h-6"/><path d="M5 14a8 8 0 0014 1M19 10A8 8 0 005 9"/>'),
   sun: L('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19"/>'),
   moon: F('<path d="M21 13.5A8.5 8.5 0 1110.5 3 6.6 6.6 0 0021 13.5z"/>'),

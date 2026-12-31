@@ -1458,6 +1458,9 @@ body {
   white-space: nowrap;
   flex: 0 0 auto;
 }
+.saved-dd .save-row .btn.new-blank {
+  flex: 1 1 auto;
+}
 
 /* Settings modal: a short explanation under the title (Block Break) */
 .modal .modal-note, .modal-note {
