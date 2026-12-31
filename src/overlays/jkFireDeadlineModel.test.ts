@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Candle } from '../core/types'
-import { ALIVE_DEAD_DEFAULTS, DEADLINE_DEFAULTS, FIRE_DEFAULTS, computeAliveDead, computeDeadLine, computeFire, lastBarOpen } from './jkFireDeadlineModel'
+import { ALIVE_DEAD_DEFAULTS, DEADLINE_DEFAULTS, FIRE_DEFAULTS, aliveDeadOnChart, computeAliveDead, computeDeadLine, computeFire, deadLineOnChart, fireOnChart, lastBarOpen, mapToTimeframe } from './jkFireDeadlineModel'
 
 /** Deterministic wavy series: a few up and down swings so MACD / PPO cross several times. */
 function wave(n: number, t0 = 0, step = 60_000): Candle[] {
@@ -99,5 +99,70 @@ describe('bar replay: no look-ahead', () => {
     expect(lastBarOpen(past, now)).toBe(false)
     const live = wave(10, now - 9 * 60_000 - 30_000)
     expect(lastBarOpen(live, now)).toBe(true)
+  })
+})
+
+describe('other timeframe', () => {
+  const M15 = 900_000
+  const H1 = 3_600_000
+  const now = 10_000 * H1
+  // 400 closed 15m candles, starting on an hour boundary
+  const c = wave(400, now - 400 * M15 - H1, M15)
+
+  it('combines four 15m candles into one 1h candle', () => {
+    const m = mapToTimeframe(c, 60, true, now)!
+    expect(m.htf).toHaveLength(100)
+    expect(m.htf[3]).toMatchObject({ time: c[12].time, open: c[12].open, close: c[15].close })
+    expect(m.htf[3].high).toBe(Math.max(...c.slice(12, 16).map((x) => x.high)))
+    expect(m.htf[3].low).toBe(Math.min(...c.slice(12, 16).map((x) => x.low)))
+  })
+
+  it('Chart, a lower timeframe or a non-multiple uses the chart itself', () => {
+    expect(mapToTimeframe(c, 0, true, now)).toBeNull()
+    expect(mapToTimeframe(c, 5, true, now)).toBeNull()
+    expect(mapToTimeframe(c, 15, true, now)).toBeNull()
+    expect(mapToTimeframe(c, 20, true, now)).toBeNull()
+  })
+
+  it('waiting for closes: a 1h value shows on the 15m bar that closes the hour and holds until the next close', () => {
+    const m = mapToTimeframe(c, 60, true, now)!
+    expect(m.value.slice(0, 8)).toEqual([-1, -1, -1, 0, 0, 0, 0, 1])
+    expect(m.event[0]).toBe(3)
+  })
+
+  it('1h signals land on the 15m bar that closes the signal hour', () => {
+    const htf = mapToTimeframe(c, 60, true, now)!.htf
+    const direct = computeDeadLine(htf, DEADLINE_DEFAULTS)
+    const onChart = deadLineOnChart(c, DEADLINE_DEFAULTS, 60, true, now)
+    const want = direct.buy.flatMap((b, k) => (b ? [k * 4 + 3] : []))
+    const got = onChart.buy.flatMap((b, i) => (b ? [i] : []))
+    expect(want.length).toBeGreaterThan(2)
+    expect(got).toEqual(want)
+  })
+
+  it('waiting for closes, replay at any 15m bar matches the full chart up to that bar', () => {
+    const fa = aliveDeadOnChart(c, ALIVE_DEAD_DEFAULTS, 60, true, now)
+    const ff = fireOnChart(c, FIRE_DEFAULTS, 240, true, now)
+    const fd = deadLineOnChart(c, DEADLINE_DEFAULTS, 60, true, now)
+    for (const k of [150, 201, 302, 333]) {
+      const a = aliveDeadOnChart(c.slice(0, k), ALIVE_DEAD_DEFAULTS, 60, true, now)
+      const f = fireOnChart(c.slice(0, k), FIRE_DEFAULTS, 240, true, now)
+      const d = deadLineOnChart(c.slice(0, k), DEADLINE_DEFAULTS, 60, true, now)
+      expect(a.alive).toEqual(fa.alive.slice(0, k))
+      expect(a.color).toEqual(fa.color.slice(0, k))
+      expect(a.tp1).toEqual(fa.tp1.slice(0, k))
+      expect(f.osc).toEqual(ff.osc.slice(0, k))
+      expect(f.cross).toEqual(ff.cross.slice(0, k))
+      expect(d.buy).toEqual(fd.buy.slice(0, k))
+      expect(d.entry).toEqual(fd.entry.slice(0, k))
+    }
+  })
+
+  it('not waiting: the forming hour shows, but its signal waits for the hour to close', () => {
+    const m = mapToTimeframe(c.slice(0, 202), 60, false, now)!
+    expect(m.lastOpen).toBe(true)
+    expect(m.value[201]).toBe(50)
+    const r = computeAliveDead(m.htf, { ...ALIVE_DEAD_DEFAULTS, wait: true }, true)
+    expect(r.alive[50] || r.dead[50]).toBe(false)
   })
 })

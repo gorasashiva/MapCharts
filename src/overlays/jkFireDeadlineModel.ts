@@ -270,3 +270,151 @@ export function computeDeadLine(candles: Candle[], o: DeadLineOptions, lastOpen 
   }
   return r
 }
+
+// ---------------------------------------------------------------------------
+// Other timeframe (Pine indicator(timeframe = ...)): the chart's candles are combined into
+// higher-timeframe candles, the model runs on those, and the result is mapped back onto chart bars.
+// Built from the chart's own candles, so it works the same live, in bar replay and in the
+// Strategy Tester. Only timeframes above the chart's, and a whole multiple of it, are possible.
+// ---------------------------------------------------------------------------
+
+/** Timeframe dropdown, in minutes; 0 = the chart's timeframe. */
+export const TIMEFRAME_OPTIONS = [
+  { value: 0, label: 'Chart' },
+  { value: 1, label: '1m' },
+  { value: 3, label: '3m' },
+  { value: 5, label: '5m' },
+  { value: 15, label: '15m' },
+  { value: 30, label: '30m' },
+  { value: 60, label: '1h' },
+  { value: 120, label: '2h' },
+  { value: 240, label: '4h' },
+  { value: 360, label: '6h' },
+  { value: 720, label: '12h' },
+  { value: 1440, label: '1D' },
+  { value: 10080, label: '1W' },
+]
+
+const WEEK_OFFSET_MS = 4 * 86_400_000 // weeks start Monday 00:00 UTC (1970-01-01 was a Thursday)
+
+export interface TfMap {
+  /** Higher-timeframe candles the model runs on. */
+  htf: Candle[]
+  /** The last higher-timeframe candle is still forming (only kept when not waiting for closes). */
+  lastOpen: boolean
+  /** Per chart bar: index into htf whose value that bar shows, -1 for none. */
+  value: number[]
+  /** Per htf candle: chart bar where its signals show (the bar that closes it), -1 for none. */
+  event: number[]
+}
+
+/** Smallest gap between bars: the chart's bar length. */
+export function chartStepMs(candles: Candle[]): number {
+  let step = Infinity
+  for (let i = Math.max(1, candles.length - 60); i < candles.length; i++) {
+    const d = candles[i].time - candles[i - 1].time
+    if (d > 0 && d < step) step = d
+  }
+  return step
+}
+
+/**
+ * Map chart candles onto `tfMin` candles, or null to use the chart's own timeframe
+ * (Chart selected, or a timeframe that is not above the chart's and a whole multiple of it).
+ * waitClose: a higher-timeframe value (and its signal) shows only once that candle has closed,
+ * on the chart bar that closes it, then holds until the next close — no repainting.
+ * Otherwise each chart bar shows its own higher-timeframe candle, including the one still forming.
+ */
+export function mapToTimeframe(candles: Candle[], tfMin: number, waitClose: boolean, now = Date.now()): TfMap | null {
+  const n = candles.length
+  if (!(tfMin > 0) || n < 2) return null
+  const step = chartStepMs(candles)
+  const tfMs = tfMin * 60_000
+  if (!Number.isFinite(step) || tfMs <= step || tfMs % step !== 0) return null
+  const offset = tfMin === 10080 ? WEEK_OFFSET_MS : 0
+  const bucketOf = (t: number): number => Math.floor((t - offset) / tfMs) * tfMs + offset
+
+  const all: Candle[] = []
+  const closeIdx: number[] = []
+  const bucketIdx: number[] = new Array(n)
+  for (let i = 0; i < n; i++) {
+    const c = candles[i]
+    const b = bucketOf(c.time)
+    const last = all[all.length - 1]
+    if (!last || last.time !== b) {
+      all.push({ ...c, time: b })
+      closeIdx.push(i)
+    } else {
+      last.high = Math.max(last.high, c.high)
+      last.low = Math.min(last.low, c.low)
+      last.close = c.close
+      last.volume += c.volume
+      closeIdx[closeIdx.length - 1] = i
+    }
+    bucketIdx[i] = all.length - 1
+  }
+  const lastBucket = all[all.length - 1]
+  const lastComplete = candles[n - 1].time + step >= lastBucket.time + tfMs && !lastBarOpen(candles, now)
+
+  if (waitClose) {
+    const htf = lastComplete ? all : all.slice(0, -1)
+    const value = bucketIdx.map((b, i) => (b < htf.length && closeIdx[b] === i ? b : b - 1))
+    return { htf, lastOpen: false, value, event: closeIdx.slice(0, htf.length) }
+  }
+  return { htf: all, lastOpen: !lastComplete, value: bucketIdx, event: closeIdx }
+}
+
+/** Per chart bar, the higher-timeframe value it shows. */
+export function mapSeries<T>(s: T[], m: TfMap, fill: T): T[] {
+  return m.value.map((k) => (k < 0 ? fill : s[k]))
+}
+
+/** Higher-timeframe events (signals) on the chart bar that closes their candle. */
+export function mapEvents(e: boolean[], m: TfMap): boolean[] {
+  const out: boolean[] = new Array(m.value.length).fill(false)
+  e.forEach((v, k) => {
+    if (v && m.event[k] >= 0) out[m.event[k]] = true
+  })
+  return out
+}
+
+/** Alive / Dead MACD on a chart, optionally computed on another timeframe. */
+export function aliveDeadOnChart(candles: Candle[], o: AliveDeadOptions, tfMin: number, waitClose: boolean, now = Date.now()): AliveDeadResult {
+  const m = mapToTimeframe(candles, tfMin, waitClose, now)
+  if (!m) return computeAliveDead(candles, o, lastBarOpen(candles, now))
+  const r = computeAliveDead(m.htf, o, m.lastOpen)
+  return {
+    alive: mapEvents(r.alive, m),
+    dead: mapEvents(r.dead, m),
+    color: mapSeries<1 | -1 | 0>(r.color, m, 0),
+    dir: mapSeries<1 | -1 | 0>(r.dir, m, 0),
+    entry: mapSeries(r.entry, m, null),
+    tp1: mapSeries(r.tp1, m, null),
+    tp2: mapSeries(r.tp2, m, null),
+    tp3: mapSeries(r.tp3, m, null),
+    sl: mapSeries(r.sl, m, null),
+  }
+}
+
+/** Fire on a chart, optionally computed on another timeframe. */
+export function fireOnChart(candles: Candle[], o: FireOptions, tfMin: number, waitClose: boolean, now = Date.now()): FireResult & { cross: (1 | -1 | 0)[] } {
+  const m = mapToTimeframe(candles, tfMin, waitClose, now)
+  const htf = m ? m.htf : candles
+  const r = computeFire(htf, o)
+  // Zero crosses on closed candles only (the forming one can still flip back).
+  const lastOpen = m ? m.lastOpen : lastBarOpen(candles, now)
+  const up: boolean[] = r.osc.map((v, i) => i > 0 && !(lastOpen && i === htf.length - 1) && v !== null && r.osc[i - 1] !== null && (r.osc[i - 1] as number) <= 0 && v > 0)
+  const dn: boolean[] = r.osc.map((v, i) => i > 0 && !(lastOpen && i === htf.length - 1) && v !== null && r.osc[i - 1] !== null && (r.osc[i - 1] as number) >= 0 && v < 0)
+  if (!m) return { ...r, cross: up.map((u, i) => (u ? 1 : dn[i] ? -1 : 0)) }
+  const mu = mapEvents(up, m)
+  const md = mapEvents(dn, m)
+  return { osc: mapSeries(r.osc, m, null), rising: mapSeries(r.rising, m, false), cross: mu.map((u, i) => (u ? 1 : md[i] ? -1 : 0)) }
+}
+
+/** DeadLine on a chart, optionally computed on another timeframe. */
+export function deadLineOnChart(candles: Candle[], o: DeadLineOptions, tfMin: number, waitClose: boolean, now = Date.now()): DeadLineResult {
+  const m = mapToTimeframe(candles, tfMin, waitClose, now)
+  if (!m) return computeDeadLine(candles, o, lastBarOpen(candles, now))
+  const r = computeDeadLine(m.htf, o, m.lastOpen)
+  return { buy: mapEvents(r.buy, m), sell: mapEvents(r.sell, m), dir: mapSeries<1 | -1 | 0>(r.dir, m, 0), entry: mapSeries(r.entry, m, null) }
+}

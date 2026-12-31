@@ -13,9 +13,10 @@ import {
   DEADLINE_DEFAULTS,
   FIRE_DEFAULTS,
   SOURCE_OPTIONS,
-  computeAliveDead,
-  computeDeadLine,
-  computeFire,
+  TIMEFRAME_OPTIONS,
+  aliveDeadOnChart,
+  deadLineOnChart,
+  fireOnChart,
   lastBarOpen,
   type AliveDeadOptions,
   type AliveDeadResult,
@@ -33,6 +34,13 @@ const source = (def: number, group: string): IndicatorParam => ({ key: 'source',
 const ri = (p: Record<string, number>, k: string, d: number): number => Math.max(1, Math.round(Number.isFinite(p[k]) ? p[k] : d))
 const rf = (p: Record<string, number>, k: string, d: number): number => (Number.isFinite(p[k]) ? p[k] : d)
 const on = (p: Record<string, number>, k: string, d: boolean): boolean => (p[k] === undefined ? d : p[k] !== 0)
+
+/** Pine's Calculation section: run the study on another timeframe (above the chart's, a whole multiple of it). */
+const CALC: IndicatorParam[] = [
+  { key: 'tf', label: 'Timeframe', default: 0, options: TIMEFRAME_OPTIONS, group: 'Calculation' },
+  { key: 'waitClose', label: 'Wait for timeframe closes', default: 1, toggle: true, group: 'Calculation' },
+]
+const tfOf = (p: Record<string, number>): number => Math.max(0, Math.round(rf(p, 'tf', 0)))
 
 const CANDLE_TYPES = new Set(['candles', 'hollow', 'volcandles'])
 const GREEN = '#4CAF50'
@@ -62,6 +70,7 @@ export const aliveDeadMacd: IndicatorDef = {
     num('m2', 'TP2 (x ATR)', AD.m2, 'Targets and stop', 0.1, 50, 0.1),
     num('m3', 'TP3 (x ATR)', AD.m3, 'Targets and stop', 0.1, 50, 0.1),
     num('ms', 'SL (x ATR)', AD.ms, 'Targets and stop', 0.1, 50, 0.1),
+    ...CALC,
   ],
   compute(candles, params): IndicatorOutput[] {
     if (!on(params, 'showLevels', true)) return []
@@ -99,7 +108,7 @@ function aliveDeadOptions(p: Record<string, number>): AliveDeadOptions {
 const adMemo = makeMemo<AliveDeadResult>(4)
 function aliveDead(candles: Candle[], p: Record<string, number>): AliveDeadResult {
   const open = lastBarOpen(candles)
-  return adMemo('ad', `${candleSig(candles, p)}|${open}`, () => computeAliveDead(candles, aliveDeadOptions(p), open))
+  return adMemo('ad', `${candleSig(candles, p)}|${open}`, () => aliveDeadOnChart(candles, aliveDeadOptions(p), tfOf(p), on(p, 'waitClose', true)))
 }
 
 /** ALIVE / DEAD labels: kind buy / sell, so the Strategy Tester backtests them. */
@@ -167,9 +176,10 @@ export const fireAo: IndicatorDef = {
     num('slowLen', 'Slow EMA', FD.slowLen, 'Oscillator', 1, 400),
     num('mult', 'Multiplier', FD.mult, 'Oscillator', 0.1, 100, 0.1),
     toggle('signals', 'Zero-cross Buy / Sell on the chart (for the Strategy Tester)', true, 'Signals'),
+    ...CALC,
   ],
   compute(candles, params): IndicatorOutput[] {
-    const r = computeFire(candles, fireOptions(params))
+    const r = fireResult(candles, params)
     return [
       { name: 'Fire rising', values: r.osc.map((v, i) => (r.rising[i] ? v : null)), color: '#9598a1', style: 'histogram' },
       { name: 'Fire falling', values: r.osc.map((v, i) => (r.rising[i] ? null : v)), color: '#fb2b3c', style: 'histogram' },
@@ -181,18 +191,20 @@ function fireOptions(p: Record<string, number>): FireOptions {
   return { source: Math.round(rf(p, 'source', FD.source)), fastLen: ri(p, 'fastLen', FD.fastLen), slowLen: ri(p, 'slowLen', FD.slowLen), mult: rf(p, 'mult', FD.mult) }
 }
 
+const fireMemo = makeMemo<ReturnType<typeof fireOnChart>>(4)
+function fireResult(candles: Candle[], p: Record<string, number>): ReturnType<typeof fireOnChart> {
+  const open = lastBarOpen(candles)
+  return fireMemo('fire', `${candleSig(candles, p)}|${open}`, () => fireOnChart(candles, fireOptions(p), tfOf(p), on(p, 'waitClose', true)))
+}
+
 /** Fire's zero crosses (its alert conditions) as Buy / Sell on closed candles. */
 export function fireSignals(candles: Candle[], params: Record<string, number>): Signal[] {
   if (!on(params, 'signals', true)) return []
-  const { osc } = computeFire(candles, fireOptions(params))
-  const last = lastBarOpen(candles) ? candles.length - 1 : candles.length
+  const { cross } = fireResult(candles, params)
   const out: Signal[] = []
-  for (let i = 1; i < last; i++) {
-    const a = osc[i - 1]
-    const b = osc[i]
-    if (a === null || b === null) continue
-    if (a <= 0 && b > 0) out.push({ time: candles[i].time, price: candles[i].low, kind: 'buy', text: 'Fire ▲' })
-    else if (a >= 0 && b < 0) out.push({ time: candles[i].time, price: candles[i].high, kind: 'sell', text: 'Fire ▼' })
+  for (let i = 0; i < candles.length; i++) {
+    if (cross[i] === 1) out.push({ time: candles[i].time, price: candles[i].low, kind: 'buy', text: 'Fire ▲' })
+    else if (cross[i] === -1) out.push({ time: candles[i].time, price: candles[i].high, kind: 'sell', text: 'Fire ▼' })
   }
   return out
 }
@@ -216,6 +228,7 @@ export const deadLine: IndicatorDef = {
     toggle('showTags', 'Buy / Sell tags', true, 'Display'),
     toggle('showLine', 'Dotted price line', true, 'Display'),
     toggle('showPanel', 'Price panel', true, 'Display'),
+    ...CALC,
   ],
   compute(candles, params): IndicatorOutput[] {
     if (!on(params, 'showLine', true)) return []
@@ -240,7 +253,7 @@ function deadLineOptions(p: Record<string, number>): DeadLineOptions {
 const dlMemo = makeMemo<DeadLineResult>(4)
 function deadLineResult(candles: Candle[], p: Record<string, number>): DeadLineResult {
   const open = lastBarOpen(candles)
-  return dlMemo('dl', `${candleSig(candles, p)}|${open}`, () => computeDeadLine(candles, deadLineOptions(p), open))
+  return dlMemo('dl', `${candleSig(candles, p)}|${open}`, () => deadLineOnChart(candles, deadLineOptions(p), tfOf(p), on(p, 'waitClose', true)))
 }
 
 /** Buy / Sell tags. Always produced while the indicator is on, so the Strategy Tester has trades even with the tags hidden. */
