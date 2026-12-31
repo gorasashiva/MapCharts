@@ -19,9 +19,31 @@ user="$(id -un)"
 [[ -f "$repo/gexindia/backend/main.py" ]] || { echo "gexindia/ not found: git pull first." >&2; exit 1; }
 
 echo "== python"
+# The backend runs on a uv-managed CPython, not Ubuntu's python3: on Ubuntu's 3.14.4 the process crept upward
+# (~3 MB/min after a restart, OOM-killed every ~80 min at the old 300M cap); 3.14.7 stays flat in the same test.
+# uv itself lives in its own venv (~/.uvtool); the interpreter in ~/.local/share/uv/python.
+py_version="${GEX_PYTHON_VERSION:-3.14.7}"
 sudo apt-get install -y python3-venv >/dev/null
-if [[ ! -x "$repo/gexindia/.venv/bin/python" ]]; then python3 -m venv "$repo/gexindia/.venv"; fi
-"$repo/gexindia/.venv/bin/pip" install -q --no-cache-dir -r "$repo/gexindia/backend/requirements.txt"
+uv="$HOME/.uvtool/bin/uv"
+if [[ ! -x "$uv" ]]; then
+  python3 -m venv "$HOME/.uvtool"
+  "$HOME/.uvtool/bin/pip" install -q --no-cache-dir uv
+fi
+"$uv" python install "$py_version" >/dev/null
+py="$("$uv" python find "$py_version")"
+venv="$repo/gexindia/.venv"
+if [[ ! -x "$venv/bin/python" ]] || [[ "$("$venv/bin/python" -c 'import platform; print(platform.python_version())')" != "$py_version" ]]; then
+  echo "building $venv on Python $py_version"
+  rm -rf "$venv.new"
+  "$py" -m venv "$venv.new"
+  "$venv.new/bin/pip" install -q --no-cache-dir -r "$repo/gexindia/backend/requirements.txt"
+  rm -rf "$venv.old"
+  if [[ -d "$venv" ]]; then mv "$venv" "$venv.old"; fi
+  mv "$venv.new" "$venv"
+  # a venv records its own path: rebuilt at .venv.new, fix the scripts' shebangs and activate files to .venv
+  grep -rlI -- "$venv.new" "$venv" | xargs -r sed -i "s#$venv.new#$venv#g"
+fi
+"$venv/bin/pip" install -q --no-cache-dir -r "$repo/gexindia/backend/requirements.txt"
 
 echo "== service"
 sudo install -d -o "$user" -g "$user" -m 0750 /var/lib/candl/gexindia

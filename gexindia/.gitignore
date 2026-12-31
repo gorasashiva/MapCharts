@@ -1,4 +1,6 @@
 .venv/
+.venv.old/
+.venv.new/
 __pycache__/
 .ruff_cache/
 frontend/node_modules/
