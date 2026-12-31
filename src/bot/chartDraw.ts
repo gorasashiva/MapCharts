@@ -78,6 +78,7 @@ const FOOTER: Record<Alert['kind'], string> = {
   rzarrow: 'Bulb and arrow MTF · Reversal Zone + arrow trade',
   bulbmtf: 'Bulb and arrow MTF · lines = each timeframe\'s bulb / Reversal Zone price (4H, 3H, 2H, 1H), as on the chart indicator',
   bigtrades: 'Big trades (cumulative), as on the chart indicator',
+  fire: 'Fire histogram: grey = rising, red = falling',
 }
 
 export interface DrawMeta {

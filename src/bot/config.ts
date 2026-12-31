@@ -156,6 +156,18 @@ export function parseConfig(input: unknown): BotConfig {
       c.rzArrow = { symbols: [...new Set(syms as BotSymbol[])], setups }
     } else throw new Error('rzArrow must be null or {"symbols": ["XAUTUSD"], "setups": [{"htfs": ["2h", "1h"], "tf": "30m"}, {"htfs": ["4h", "3h"], "tf": "1h"}]}')
   }
+  if (input.fire !== undefined) {
+    if (input.fire === null) c.fire = null
+    else if (isObj(input.fire)) {
+      const syms = input.fire.symbols ?? ['XAUTUSD']
+      if (!Array.isArray(syms) || !syms.length) throw new Error('fire: symbols must be a non-empty list')
+      for (const s of syms) if (!BOT_SYMBOLS.includes(s as BotSymbol)) throw new Error(`fire: "${String(s)}" is not one of ${BOT_SYMBOLS.join(', ')}`)
+      const chart = tf(input.fire.tf ?? '5m', 'fire')
+      const calc = tf(input.fire.calcTf ?? '15m', 'fire')
+      if (TF_SECONDS[calc] < TF_SECONDS[chart] || TF_SECONDS[calc] % TF_SECONDS[chart] !== 0) throw new Error('fire: calcTf must be the chart timeframe or a whole multiple of it')
+      c.fire = { symbols: [...new Set(syms as BotSymbol[])], tf: chart, calcTf: calc }
+    } else throw new Error('fire must be null or {"symbols": ["XAUTUSD"], "tf": "5m", "calcTf": "15m"}')
+  }
   return c
 }
 
@@ -175,5 +187,5 @@ const RZ_SEC: Record<string, number> = { ...TF_SECONDS, '3h': 10800 }
 
 /** Number of watchers a config will run (symbols × watcher entries), for the start-up message. */
 export function countWatchers(c: BotConfig): number {
-  return c.symbols.length * (c.eagle.length + c.indibot.length + c.footprint.length + (c.blocks ? 1 : 0)) + (c.bulbMtf ? c.bulbMtf.symbols.length : 0) + (c.rzArrow ? c.rzArrow.symbols.length : 0) + (c.rzConfirm ? c.rzConfirm.setups.length : 0) + (c.bigTrades ? c.bigTrades.symbols.length * c.bigTrades.tfs.length : 0)
+  return c.symbols.length * (c.eagle.length + c.indibot.length + c.footprint.length + (c.blocks ? 1 : 0)) + (c.bulbMtf ? c.bulbMtf.symbols.length : 0) + (c.rzArrow ? c.rzArrow.symbols.length : 0) + (c.rzConfirm ? c.rzConfirm.setups.length : 0) + (c.bigTrades ? c.bigTrades.symbols.length * c.bigTrades.tfs.length : 0) + (c.fire ? c.fire.symbols.length : 0)
 }

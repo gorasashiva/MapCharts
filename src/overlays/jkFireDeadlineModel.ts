@@ -5,8 +5,8 @@
 // Pure functions of the candles, looking only backward, so bar replay (candles clipped at the cursor)
 // shows exactly what the chart showed at that bar.
 
-import type { Candle } from '../core/types'
-import { emaSeries, wilderSeries } from '../indicators/helpers'
+import type { Candle } from '../core/types.ts'
+import { emaSeries, wilderSeries } from '../indicators/helpers.ts'
 
 type Series = (number | null)[]
 

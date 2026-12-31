@@ -25,7 +25,7 @@ export const SYMBOL_INFO: Record<BotSymbol, SymbolInfo> = {
   ETHUSD: { name: 'ETH', long: 'Ether (ETH/USD)', decimals: 2, rowSize: 0.5 },
 }
 
-export type AlertKind = 'indibot' | 'eagle' | 'footprint' | 'block' | 'bulbmtf' | 'rzarrow' | 'bigtrades'
+export type AlertKind = 'indibot' | 'eagle' | 'footprint' | 'block' | 'bulbmtf' | 'rzarrow' | 'bigtrades' | 'fire'
 
 /** Colour roles; the renderer maps them to the palette. */
 export type Tone = 'long' | 'short' | 'entry' | 'stop' | 'target' | 'neutral' | 'info'
@@ -159,6 +159,8 @@ export interface BotConfig {
    * timeframe that had a cumulative big-trade cluster of at least `minVolume` (base units: oz for gold). null = off.
    */
   bigTrades: { symbols: BotSymbol[]; tfs: string[]; minVolume: number } | null
+  /** Fire colour-change alerts: Fire calculated on `calcTf` over a `tf` chart, waiting for `calcTf` closes. */
+  fire: { symbols: BotSymbol[]; tf: string; calcTf: string } | null
 }
 
 export const DEFAULT_CONFIG: BotConfig = {
@@ -179,6 +181,7 @@ export const DEFAULT_CONFIG: BotConfig = {
   rzArrow: null,
   rzConfirm: null,
   bigTrades: null,
+  fire: null,
 }
 
 /** Seconds per timeframe string the bot accepts. */

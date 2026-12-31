@@ -33,6 +33,7 @@ import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
 import { blockAlerts, bulbMtfAlerts, closedOnly, rzArrowAlerts, rzArrowLiveStops, eagleAlerts, FpBuilder, footprintAlerts, indibotAlerts } from '../src/bot/detect.ts'
 import { rzConfirmAlerts, rzConfirmLiveStops } from '../src/bot/rzConfirmAlerts.ts'
 import { BigTradeTape, bigTradeAlerts, readyClose } from '../src/bot/bigTradeAlerts.ts'
+import { fireColorAlerts } from '../src/bot/fireAlerts.ts'
 import { rzConfirmTrades } from '../src/overlays/rzConfirmModel.ts'
 import { aggregateMtf } from '../src/overlays/bulbArrowMtfModel.ts'
 import { drawScene, IMAGE_H, IMAGE_W } from '../src/bot/chartDraw.ts'
@@ -253,6 +254,8 @@ for (const symbol of config.rzArrow?.symbols ?? []) watchers.push({ kind: 'rzarr
 for (const s of config.rzConfirm?.setups ?? []) watchers.push({ kind: 'rzconfirm', symbol: s.symbol, tf: s.tf, cpr: s.cpr, id: `rzconfirm|${s.symbol}|${s.tf}` })
 // Big trades: the tape is read after every close of the smallest timeframe; each timeframe reports its own candles
 for (const symbol of config.bigTrades?.symbols ?? []) watchers.push({ kind: 'bigtrades', symbol, tf: config.bigTrades.tfs[0], id: `bigtrades|${symbol}` })
+// Fire colour changes: Fire on the higher timeframe over the chart timeframe, checked after every chart-timeframe close
+for (const symbol of config.fire?.symbols ?? []) watchers.push({ kind: 'fire', symbol, tf: config.fire.tf, calcTf: config.fire.calcTf, id: `fire|${symbol}|${config.fire.tf}|${config.fire.calcTf}` })
 
 const lastTrigger = new Map()
 /** RZ + arrow trades still open after each watcher's last run: their stops are checked on the live price. */
@@ -407,6 +410,17 @@ async function runWatcher(w, now, shared) {
   if (w.kind === 'bigtrades') return runBigTrades(w, now)
   let alerts = []
   let barTime // newest bar time handled by this run
+  if (w.kind === 'fire') {
+    // about 240 calc-timeframe candles: plenty for the EMA 21 to settle
+    const bars = Math.min(1500, Math.ceil((240 * TF_SECONDS[w.calcTf]) / TF_SECONDS[w.tf]))
+    const closed = closedOnly(await fetchCandles(w.symbol, w.tf, bars, now), w.tf, now)
+    if (closed.length < 50) return []
+    barTime = closed[closed.length - 1].time
+    const since = getSince(state, w.id) ?? (LOOKBACK_MS > 0 ? barTime - LOOKBACK_MS : barTime)
+    alerts = fireColorAlerts(w.symbol, w.tf, w.calcTf, closed, since, now)
+    setSince(state, w.id, barTime)
+    return alerts
+  }
   if (w.kind === 'rzconfirm') {
     // 5m candles for the stop, the label timeframe for the RZ + arrow + close, 1H for the CPR levels
     const fineBars = closedOnly(await fetchCandles(w.symbol, '5m', CONF_BARS, now), '5m', now)
@@ -564,7 +578,7 @@ async function main() {
   }
   log(`bot starting: ${config.symbols.join(', ')} · ${watchers.length} watchers${DRY ? ' · DRY RUN (nothing is sent)' : ''}${ASOF ? ` · as of ${ASOF}` : ''}`)
   if (!DRY && !hasSent(state, '__online__')) {
-    const kinds = [config.indibot.length && 'SUPER INDIBOT', config.eagle.length && 'Eagle Scalping', config.footprint.length && 'Volume Footprint', config.blocks && '1H/4H blocks', config.bulbMtf && 'Bulb MTF 4-TF alignment', config.rzArrow && `Bulb and arrow RZ trades (${config.rzArrow.setups.map((u) => `${u.htfs.join('/')} RZ → ${u.tf} arrow`).join(', ')})`, config.bigTrades && `Big trades ≥${config.bigTrades.minVolume} (${config.bigTrades.tfs.join('/')})`].filter(Boolean)
+    const kinds = [config.indibot.length && 'SUPER INDIBOT', config.eagle.length && 'Eagle Scalping', config.footprint.length && 'Volume Footprint', config.blocks && '1H/4H blocks', config.bulbMtf && 'Bulb MTF 4-TF alignment', config.rzArrow && `Bulb and arrow RZ trades (${config.rzArrow.setups.map((u) => `${u.htfs.join('/')} RZ → ${u.tf} arrow`).join(', ')})`, config.bigTrades && `Big trades ≥${config.bigTrades.minVolume} (${config.bigTrades.tfs.join('/')})`, config.fire && `Fire colour changes (${config.fire.calcTf} Fire on ${config.fire.tf} chart)`].filter(Boolean)
     const r = await sendMessage(creds, captionOnline(config.symbols, countWatchers(config), kinds))
     if (r.ok) {
       markSent(state, '__online__', Date.now())
