@@ -1783,7 +1783,9 @@ export class ChartPane {
     const i = Math.min(n - 1, hover ?? n - 1)
     return outputs.map((o) => {
       const v = i < o.values.length ? o.values[i] : null
-      const text = v == null || !isFinite(v) ? '—' : v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+      // Small oscillators (e.g. Fire, ~0.001) need more than 2 decimals to read.
+      const dec = v == null ? 2 : Math.abs(v) >= 1 || v === 0 ? 2 : Math.abs(v) >= 0.01 ? 4 : 5
+      const text = v == null || !isFinite(v) ? '—' : v.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec })
       return { text, color: o.color }
     })
   }

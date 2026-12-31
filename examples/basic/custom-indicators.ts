@@ -67,6 +67,7 @@ import { computeVortex } from '../../src/overlays/vortexModel'
 import { eagleScalping, computeEagleScalpingModel, drawEagleScalping, type EagleScalpingModel } from './eagleScalping'
 import { eagleScalpingV2, computeEagleScalpingV2Model, drawEagleScalpingV2, type EagleScalpingV2Model } from './eagleScalpingV2'
 import { superIndibot, computeSuperIndibotModel, drawSuperIndibot, type SuperIndibotModel } from './superIndibot'
+import { aliveDeadMacd, fireAo, deadLine, aliveDeadSignals, fireSignals, deadLineSignals, computeAliveDeadModel, drawAliveDead, computeDeadLineModel, drawDeadLine, type AliveDeadModel, type DeadLineModel } from './jkFireDeadline'
 
 // ---- Pine-style helpers (ta.*) ----
 
@@ -1582,7 +1583,7 @@ function salaarSignals(candles: Candle[], params: Record<string, number>): Signa
  *  leg a full recompute would find, silently freezing the plotted levels.
  *  See lionPivots/lionFindLeg above: the swing search needs pivots from the
  *  full loaded history, not just the last `warmupBars` candles. */
-export const FULL_HISTORY_INDICATOR_IDS = new Set<string>([lionIndicator.id, shadow1sc.id, zigzagFib.id, sessionReversal.id, rangeBreakout.id, renkoFade.id, sessionsIndicator.id, sessionsV2Indicator.id, marketStructure.id, smcTopDown.id, mtfCisd.id, hlBlocks.id, aiTrades.id, bulbArrow.id, bulbArrowMtf.id, bulbMtf.id, flyingCpr.id, tpoFade.id, fvgMid.id, sdAlpha.id, tpoTv.id, tpoStrategy.id, vpFade.id, gannFan.id, bullseyeOf.id, vwapEmaAngle.id, dcCprBb.id, nyFade.id, eagleScalping.id, eagleScalpingV2.id, superIndibot.id, iofedFvgBpr.id, obSd.id])
+export const FULL_HISTORY_INDICATOR_IDS = new Set<string>([lionIndicator.id, shadow1sc.id, zigzagFib.id, sessionReversal.id, rangeBreakout.id, renkoFade.id, sessionsIndicator.id, sessionsV2Indicator.id, marketStructure.id, smcTopDown.id, mtfCisd.id, hlBlocks.id, aiTrades.id, bulbArrow.id, bulbArrowMtf.id, bulbMtf.id, flyingCpr.id, tpoFade.id, fvgMid.id, sdAlpha.id, tpoTv.id, tpoStrategy.id, vpFade.id, gannFan.id, bullseyeOf.id, vwapEmaAngle.id, dcCprBb.id, nyFade.id, eagleScalping.id, eagleScalpingV2.id, superIndibot.id, iofedFvgBpr.id, obSd.id, aliveDeadMacd.id, fireAo.id, deadLine.id])
 
 const SIGNAL_SOURCES: Record<string, (candles: Candle[], params: Record<string, number>) => Signal[]> = {
   [chotaPanditV3.id]: chotaSignals,
@@ -1595,6 +1596,9 @@ const SIGNAL_SOURCES: Record<string, (candles: Candle[], params: Record<string, 
   [lionIndicator.id]: lionSignals,
   [shadow1sc.id]: shadow1scSignals,
   [salaarIndicator.id]: salaarSignals,
+  [aliveDeadMacd.id]: aliveDeadSignals,
+  [fireAo.id]: fireSignals,
+  [deadLine.id]: deadLineSignals,
 }
 
 /**
@@ -1790,6 +1794,14 @@ const CANVAS_SOURCES: Record<string, CanvasSource> = {
     compute: computeSuperIndibotModel,
     draw: (g, conv, rect, candles, model, ctx) => drawSuperIndibot(g, conv, rect, candles, model as SuperIndibotModel, ctx),
   },
+  [aliveDeadMacd.id]: {
+    compute: computeAliveDeadModel,
+    draw: (g, conv, rect, candles, model, ctx) => drawAliveDead(g, conv, rect, candles, model as AliveDeadModel, ctx),
+  },
+  [deadLine.id]: {
+    compute: computeDeadLineModel,
+    draw: (g, conv, rect, candles, model, ctx) => drawDeadLine(g, conv, rect, candles, model as DeadLineModel, ctx),
+  },
 }
 
 /** The canvas renderer for an indicator id, if it has one. */
@@ -1861,6 +1873,9 @@ export const CUSTOM_INDICATORS: IndicatorDef[] = [
   eagleScalpingV2,
   superIndibot,
   vortex,
+  aliveDeadMacd,
+  fireAo,
+  deadLine,
 ]
 
 /** All indicators offered in the demo (built-ins first, then custom). */
